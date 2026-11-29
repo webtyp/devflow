@@ -6,7 +6,7 @@ require (
 	golang.org/x/mod v0.42.0
 	golang.org/x/term v0.45.0
 	golang.org/x/tools v0.52.0
-	honnef.co/go/tools v0.7.0
+	honnef.co/go/tools v0.8.2
 	webtyp.com/command v0.0.4
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.10
