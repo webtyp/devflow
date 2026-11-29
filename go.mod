@@ -11,7 +11,7 @@ require (
 	webtyp.com/context v0.0.23
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.10
-	webtyp.com/gorelease v0.1.13
+	webtyp.com/gorelease v0.1.21
 	webtyp.com/keyring v0.2.10
 	webtyp.com/lang v0.1.22
 	webtyp.com/markdown v0.0.3
