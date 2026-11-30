@@ -60,7 +60,7 @@ require (
 	webtyp.com/pwa v0.2.24 // indirect
 	webtyp.com/router v0.5.11 // indirect
 	webtyp.com/securityevent v0.0.2 // indirect
-	webtyp.com/selfupdate v0.0.11 // indirect
+	webtyp.com/selfupdate v0.0.17 // indirect
 	webtyp.com/sitec v0.2.112 // indirect
 	webtyp.com/storage v0.2.8 // indirect
 	webtyp.com/svg v0.3.43 // indirect
