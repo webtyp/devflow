@@ -15,7 +15,7 @@ require (
 	webtyp.com/keyring v0.2.10
 	webtyp.com/lang v0.1.22
 	webtyp.com/markdown v0.0.3
-	webtyp.com/mcp v0.3.28
+	webtyp.com/mcp v0.3.37
 	webtyp.com/model v0.2.26
 	webtyp.com/modfind v0.0.11
 	webtyp.com/wizard v0.0.30
