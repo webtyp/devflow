@@ -58,7 +58,7 @@ require (
 	webtyp.com/minify/v2 v2.25.1 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
 	webtyp.com/pwa v0.2.24 // indirect
-	webtyp.com/router v0.5.10 // indirect
+	webtyp.com/router v0.5.11 // indirect
 	webtyp.com/securityevent v0.0.2 // indirect
 	webtyp.com/selfupdate v0.0.11 // indirect
 	webtyp.com/sitec v0.2.112 // indirect
