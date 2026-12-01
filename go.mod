@@ -3,8 +3,8 @@ module webtyp.com/devflow
 go 1.27.4
 
 require (
-	golang.org/x/mod v0.42.0
-	golang.org/x/term v0.45.0
+	golang.org/x/mod v0.43.0
+	golang.org/x/term v0.48.0
 	golang.org/x/tools v0.52.0
 	honnef.co/go/tools v0.8.2
 	webtyp.com/command v0.0.4
@@ -28,7 +28,7 @@ require (
 	github.com/tdewolff/parse/v2 v2.25.0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678 // indirect
 	golang.org/x/image v0.45.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	webtyp.com/artifacts v0.1.1 // indirect
 	webtyp.com/await v0.1.2 // indirect
@@ -67,6 +67,6 @@ require (
 	webtyp.com/time v0.6.7 // indirect
 	webtyp.com/tinygo v1.0.2 // indirect
 	webtyp.com/unixid v0.3.1 // indirect
-	webtyp.com/update v0.0.10 // indirect
+	webtyp.com/update v0.0.11 // indirect
 	webtyp.com/webauthn v0.1.16 // indirect
 )
