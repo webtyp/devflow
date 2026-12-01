@@ -42,7 +42,6 @@ type CodeJob struct {
 	drivers   []CodeJobDriver
 	log       func(...any)
 	publisher Publisher
-	releaseFn func(tag string) error
 	runner    gitmod.Runner
 	http      HTTPClient
 }
@@ -96,8 +95,6 @@ func (CodeJob) ObjectsToPublish(ctx gitmod.PublishContext) (gitmod.PublishAction
 // SetPublisher injects a Publisher for close-loop operations.
 func (c *CodeJob) SetPublisher(p Publisher) { c.publisher = p }
 
-// SetReleaser injects a release function to be called after MergeAndPublish when -release flag is used.
-func (c *CodeJob) SetReleaser(fn func(tag string) error) { c.releaseFn = fn }
 
 // IsEnvironmentValid reports whether the current working directory has an
 // active codejob context: a PLAN.md to dispatch or a session in progress.
@@ -226,7 +223,7 @@ func (c *CodeJob) Pull() (string, error) {
 }
 
 // Close merges the PR, publishes, and cleans up the plan.
-func (c *CodeJob) Close(message, tag string, isRelease bool) (string, error) {
+func (c *CodeJob) Close(message, tag string) (string, error) {
 	if _, err := os.Stat(DefaultIssuePromptPath); os.IsNotExist(err) {
 		return "", fmt.Errorf("prompt file not found: %s", DefaultIssuePromptPath)
 	}
@@ -252,13 +249,6 @@ func (c *CodeJob) Close(message, tag string, isRelease bool) (string, error) {
 	res, err := MergeAndPublish(c.runner, c.publisher, message, tag)
 	if err != nil {
 		return "", err
-	}
-
-	// If -release flag is set and releaseFn is configured, create the release
-	if isRelease && c.releaseFn != nil {
-		if err := c.releaseFn(res.Tag); err != nil {
-			return res.Summary, fmt.Errorf("release creation failed: %w", err)
-		}
 	}
 
 	return res.Summary, nil

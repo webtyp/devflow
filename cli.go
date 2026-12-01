@@ -2,31 +2,18 @@ package devflow
 
 import "strings"
 
-// ParseCLIArgs parses command line arguments for devflow tools (codejob, gopush).
-// It returns the message, tag, whether help was requested, and whether -release flag is present.
-// Flags like -release and --release are detected and excluded from message/tag assignment.
-func ParseCLIArgs(args []string) (message, tag string, isHelp, isRelease bool) {
+// ParseCLIArgs parses command line arguments for devflow tools (gopush, gotest): the message, the tag, and whether
+// help was requested.
+func ParseCLIArgs(args []string) (message, tag string, isHelp bool) {
 	if len(args) > 1 {
-		arg := strings.ToLower(args[1])
-		switch arg {
+		switch strings.ToLower(args[1]) {
 		case "help", "-help", "--help", "h", "-h", "?", "-?":
-			return "", "", true, false
+			return "", "", true
 		}
 		message = args[1]
 	}
 	if len(args) > 2 {
-		arg := args[2]
-		// Don't assign -release or --release as tag
-		if arg != "-release" && arg != "--release" {
-			tag = arg
-		}
-	}
-	// Scan all args for -release or --release flag
-	for _, arg := range args[1:] {
-		if arg == "-release" || arg == "--release" {
-			isRelease = true
-			break
-		}
+		tag = args[2]
 	}
 	return
 }
@@ -47,7 +34,6 @@ type CodeJobCLIOpts struct {
 	ReplyText      string // only filled for reply
 	ParseError     string // set if parsing fails
 	IsHelp         bool
-	IsRelease      bool // only valid with close
 	IsResetGHToken bool
 	CIPhase        string // "dispatch", "review", "verdict", "publish"
 	InitAction     bool
@@ -69,8 +55,6 @@ func ParseCodeJobFlags(args []string) CodeJobCLIOpts {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" || arg == "help" {
 			opts.IsHelp = true
-		} else if arg == "-release" || arg == "--release" {
-			opts.IsRelease = true
 		} else if arg == "--reset-gh-token" {
 			opts.IsResetGHToken = true
 		} else if arg == "--init-action" {
@@ -133,15 +117,6 @@ func ParseCodeJobFlags(args []string) CodeJobCLIOpts {
 		default:
 			opts.ParseError = "codejob: unknown command \"" + cmd + "\"; run codejob for help"
 		}
-	}
-
-	if opts.IsRelease && opts.Command != cmdClose && opts.Command != "" {
-		opts.ParseError = "codejob: --release can only be used with the close command"
-	}
-
-	// Ensure bare commands don't have release flag if it's strictly enforced.
-	if opts.IsRelease && opts.Command == "" && len(remaining) == 0 && !opts.IsHelp && !opts.InitAction && !opts.IsResetGHToken && opts.CIPhase == "" {
-		opts.ParseError = "codejob: --release can only be used with the close command"
 	}
 
 	return opts

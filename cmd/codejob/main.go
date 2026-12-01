@@ -7,7 +7,6 @@ import (
 	gitmod "webtyp.com/git"
 
 	"webtyp.com/devflow"
-	"webtyp.com/gorelease"
 	keyring "webtyp.com/keyring/auto"
 )
 
@@ -103,30 +102,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	patAuth := gitmod.NewGitHubPATAuth(keyring.OpenKeyring("devflow"))
-	gh, err := gitmod.NewGitHub(log, nil, patAuth)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "GitHub error:", err)
-		os.Exit(1)
-	}
-
 	job := devflow.NewCodeJob(devflow.NewJulesDriver(devflow.JulesConfig{}))
 	job.SetLog(log)
 	job.SetPublisher(goHandler)
-
-	// Inject the release function if -release flag is used
-	if opts.IsRelease {
-		rel, err := gorelease.New(git)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", err)
-			os.Exit(1)
-		}
-		rel.SetLog(log)
-		rel.SetConsoleOutput(func(s string) { fmt.Println(s) })
-		job.SetReleaser(func(releaseTag string) error {
-			return rel.ReleaseOnly(releaseTag, gh)
-		})
-	}
 
 	if opts.CIPhase != "" {
 		if err := job.RunCI(opts.CIPhase); err != nil {
@@ -143,7 +121,7 @@ func main() {
 	case "pull":
 		result, err = job.Pull()
 	case "close":
-		result, err = job.Close(opts.Message, opts.Tag, opts.IsRelease)
+		result, err = job.Close(opts.Message, opts.Tag)
 	default:
 		// Should be caught by parsing, but fallback
 		err = fmt.Errorf("unknown command: %s", opts.Command)
@@ -173,7 +151,6 @@ func showHelp() {
 	fmt.Println("  approve              Approve the plan that the session is waiting on")
 	fmt.Println("  close \"msg\" [tag]    Merge the PR, publish the module, and delete the plan")
 	fmt.Println("\nFlags:")
-	fmt.Println("  --release            Create a GitHub Release after merge and publish (with close only)")
 	fmt.Println("  --reset-gh-token     Remove the stored GitHub PAT from the keyring")
 	fmt.Println("  --ci <phase>         Run a single CI state transition:")
 	fmt.Println("                       dispatch | review | verdict | publish")

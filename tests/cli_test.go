@@ -8,12 +8,11 @@ import (
 
 func TestParseCLIArgs(t *testing.T) {
 	tests := []struct {
-		name          string
-		args          []string
-		wantMsg       string
-		wantTag       string
-		wantIsHelp    bool
-		wantIsRelease bool
+		name       string
+		args       []string
+		wantMsg    string
+		wantTag    string
+		wantIsHelp bool
 	}{
 		{
 			name:       "Help - help",
@@ -51,66 +50,31 @@ func TestParseCLIArgs(t *testing.T) {
 			wantIsHelp: true,
 		},
 		{
-			name:          "Message only",
-			args:          []string{"cmd", "feat: something"},
-			wantMsg:       "feat: something",
-			wantTag:       "",
-			wantIsHelp:    false,
-			wantIsRelease: false,
+			name:       "Message only",
+			args:       []string{"cmd", "feat: something"},
+			wantMsg:    "feat: something",
+			wantTag:    "",
+			wantIsHelp: false,
 		},
 		{
-			name:          "Message and tag",
-			args:          []string{"cmd", "feat: something", "v1.2.3"},
-			wantMsg:       "feat: something",
-			wantTag:       "v1.2.3",
-			wantIsHelp:    false,
-			wantIsRelease: false,
+			name:       "Message and tag",
+			args:       []string{"cmd", "feat: something", "v1.2.3"},
+			wantMsg:    "feat: something",
+			wantTag:    "v1.2.3",
+			wantIsHelp: false,
 		},
 		{
-			name:          "Empty args",
-			args:          []string{"cmd"},
-			wantMsg:       "",
-			wantTag:       "",
-			wantIsHelp:    false,
-			wantIsRelease: false,
-		},
-		{
-			name:          "Message with -release flag",
-			args:          []string{"cmd", "feat: something", "-release"},
-			wantMsg:       "feat: something",
-			wantTag:       "",
-			wantIsHelp:    false,
-			wantIsRelease: true,
-		},
-		{
-			name:          "Message, tag, and -release flag",
-			args:          []string{"cmd", "feat: something", "v1.2.3", "-release"},
-			wantMsg:       "feat: something",
-			wantTag:       "v1.2.3",
-			wantIsHelp:    false,
-			wantIsRelease: true,
-		},
-		{
-			name:          "-release at different position",
-			args:          []string{"cmd", "-release", "feat: something", "v1.2.3"},
-			wantMsg:       "-release",
-			wantTag:       "feat: something",
-			wantIsHelp:    false,
-			wantIsRelease: true,
-		},
-		{
-			name:          "--release flag variant",
-			args:          []string{"cmd", "feat: something", "--release"},
-			wantMsg:       "feat: something",
-			wantTag:       "",
-			wantIsHelp:    false,
-			wantIsRelease: true,
+			name:       "Empty args",
+			args:       []string{"cmd"},
+			wantMsg:    "",
+			wantTag:    "",
+			wantIsHelp: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			msg, tag, isHelp, isRelease := devflow.ParseCLIArgs(tt.args)
+			msg, tag, isHelp := devflow.ParseCLIArgs(tt.args)
 			if msg != tt.wantMsg {
 				t.Errorf("ParseCLIArgs() msg = %v, want %v", msg, tt.wantMsg)
 			}
@@ -119,9 +83,6 @@ func TestParseCLIArgs(t *testing.T) {
 			}
 			if isHelp != tt.wantIsHelp {
 				t.Errorf("ParseCLIArgs() isHelp = %v, want %v", isHelp, tt.wantIsHelp)
-			}
-			if isRelease != tt.wantIsRelease {
-				t.Errorf("ParseCLIArgs() isRelease = %v, want %v", isRelease, tt.wantIsRelease)
 			}
 		})
 	}
@@ -147,7 +108,7 @@ func TestParseCLIArgs_NoCascadeFlag(t *testing.T) {
 	if !noCascade {
 		t.Fatal("expected noCascade to be true")
 	}
-	msg, _, _, _ := devflow.ParseCLIArgs(filtered)
+	msg, _, _ := devflow.ParseCLIArgs(filtered)
 	if msg != "feat: test" {
 		t.Errorf("expected message 'feat: test', got %q", msg)
 	}
@@ -390,25 +351,5 @@ func TestParseCodeJobFlags_ExplicitCommands(t *testing.T) {
 				t.Errorf("expected ParseError %q, got %q", tt.wantError, opts.ParseError)
 			}
 		})
-	}
-}
-
-func TestParseCodeJobFlags_ReleaseFlag(t *testing.T) {
-	opts := devflow.ParseCodeJobFlags([]string{"codejob", "--release", "close", "msg"})
-	if !opts.IsRelease {
-		t.Errorf("expected IsRelease true")
-	}
-	if opts.ParseError != "" {
-		t.Errorf("unexpected error: %s", opts.ParseError)
-	}
-
-	opts = devflow.ParseCodeJobFlags([]string{"codejob", "--release", "pull"})
-	if opts.ParseError != "codejob: --release can only be used with the close command" {
-		t.Errorf("expected specific release error, got %q", opts.ParseError)
-	}
-
-	opts = devflow.ParseCodeJobFlags([]string{"codejob", "--release"})
-	if opts.ParseError != "codejob: --release can only be used with the close command" {
-		t.Errorf("expected specific release error for bare --release, got %q", opts.ParseError)
 	}
 }

@@ -482,7 +482,7 @@ func closeWith(t *testing.T, frontmatter string, p *fakePR) (string, error, bool
 		published = true
 		return gitmod.PushResult{Summary: "published"}, nil
 	}})
-	out, err := job.Close("feat: x", "", false)
+	out, err := job.Close("feat: x", "")
 	return out, err, published
 }
 
@@ -523,7 +523,7 @@ func TestClose_ResumesWhenPRAlreadyMerged(t *testing.T) {
 		return gitmod.PushResult{Summary: "published"}, nil
 	}})
 
-	out, err := job.Close("feat: x", "", false)
+	out, err := job.Close("feat: x", "")
 	if err != nil || !published || out != "published" {
 		t.Fatalf("out = %q, err = %v, published = %v", out, err, published)
 	}

@@ -75,7 +75,7 @@ func TestCodeJob_MessageWithoutPR(t *testing.T) {
 	job := devflow.NewCodeJob()
 	job.SetRunner(&mockRunner{})
 	job.SetPublisher(&MockPublisher{})
-	_, err := job.Close("some message", "", false)
+	_, err := job.Close("some message", "")
 	if err == nil {
 		t.Fatal("expected error when no PR found")
 	}
