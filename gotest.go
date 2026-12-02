@@ -23,11 +23,12 @@ var GoTestCmdFn = testCommand
 // TestOptions configures a test run. The zero value runs the full suite with
 // the race detector, the default timeout, and the build cache enabled.
 type TestOptions struct {
-	Args     []string // extra `go test` arguments; nil or empty = full suite
-	SkipRace bool     // omit -race
-	Timeout  int      // seconds; 0 = the package default
-	NoCache  bool     // add -count=1
-	RunAll   bool     // include the packages normally skipped
+	Args        []string // extra `go test` arguments; nil or empty = full suite
+	SkipRace    bool     // omit -race
+	Timeout     int      // seconds; 0 = the package default
+	NoCache     bool     // add -count=1
+	RunAll      bool     // include the packages normally skipped
+	SkipStories bool     // omit E2E user stories (//go:build stories); false = run by default when present
 }
 
 // Test executes the test suite for the project. The zero TestOptions runs the
@@ -60,17 +61,21 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 		}
 	}
 
+	// Coordinate concurrent gotest processes based on current host RAM & CPUs (D4).
+	releaseSlot, _, _ := AcquireGoTestSlot(context.Background(), 0)
+	defer releaseSlot()
+
 	// Branch based on whether custom args are provided
 	if hasCustomArgs {
 		return g.runCustomTests(customArgs, moduleName, timeoutSec, runAll)
 	}
 
 	// Full test suite (run all phases)
-	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll)
+	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories)
 }
 
-// runFullTestSuite executes the complete test suite (vet, race, cover, wasm, badges)
-func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool) (string, error) {
+// runFullTestSuite executes the complete test suite (vet, race, cover, wasm, stories, badges)
+func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool) (string, error) {
 	// Check cache - if code hasn't changed since last successful test, return cached result
 	if !noCache {
 		cache := gitmod.NewTestCache(g.rootDir)
@@ -431,6 +436,16 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		addMsg(!failed, browserPassLabel)
 		if failed {
 			testStatus = "Failed"
+		}
+	}
+
+	// E2E user stories (//go:build stories): run by default whenever the repo defines them (D1).
+	if !skipStories && hasStoriesTests(g.rootDir) {
+		out, failed := g.runStoriesTests(timeoutSec)
+		addMsg(!failed, storiesPassLabel)
+		if failed {
+			testStatus = "Failed"
+			g.consoleOutput(out)
 		}
 	}
 

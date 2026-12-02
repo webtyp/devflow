@@ -9,6 +9,7 @@ require (
 	honnef.co/go/tools v0.8.2
 	webtyp.com/command v0.0.4
 	webtyp.com/context v0.0.23
+	webtyp.com/device v0.1.3
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.10
 	webtyp.com/keyring v0.2.10

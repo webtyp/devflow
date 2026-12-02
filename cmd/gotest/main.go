@@ -44,6 +44,7 @@ func main() {
 	noCache := false
 	runAll := false
 	useTinygo := false
+	skipStories := false
 	var customArgs []string
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
@@ -54,6 +55,8 @@ func main() {
 			i++ // skip value
 		} else if args[i] == "-no-cache" {
 			noCache = true
+		} else if args[i] == "-no-stories" {
+			skipStories = true
 		} else if args[i] == "-all" {
 			runAll = true
 		} else if args[i] == "-tinygo" {
@@ -87,10 +90,11 @@ func main() {
 	goHandler.UseTinygo(useTinygo)
 
 	summary, err := goHandler.Test(devflow.TestOptions{
-		Args:    customArgs,
-		Timeout: timeoutSec,
-		NoCache: noCache,
-		RunAll:  runAll,
+		Args:        customArgs,
+		Timeout:     timeoutSec,
+		NoCache:     noCache,
+		RunAll:      runAll,
+		SkipStories: skipStories,
 	})
 	if err != nil {
 		fmt.Println("Tests failed:", err)
