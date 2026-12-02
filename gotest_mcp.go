@@ -61,10 +61,10 @@ func (p *GoTestProvider) Tools() []mcp.Tool {
 				"coverage analysis, and auto-detected WASM tests. Full suite (no args) includes badges update " +
 				"and slow test detection. Fast path (with -run/flags) skips vet and badges. Intelligent caching " +
 				"by git state; cache disabled with custom flags.",
-			Args:     new(GoTestArgs),
-			Resource: "tests",
-			Action:   'r',
-			Execute:  p.execute,
+			InputSchema: mcp.SchemaOf(new(GoTestArgs)),
+			Resource:    "tests",
+			Action:      'r',
+			Execute:     p.execute,
 		},
 	}
 }
