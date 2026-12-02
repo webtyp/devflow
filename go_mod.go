@@ -724,7 +724,23 @@ func (g *Go) FindDependentModules(modulePath, searchPath string) ([]string, erro
 		}
 	}
 
-	return dependents, nil
+	// A dependent's child submodule (e.g. tests/) is tidied by its parent's
+	// UpdateDependentModule. Keeping both lets UpdateDependents run them in
+	// parallel on the same tests/go.mod, so a failing submodule restore can
+	// overwrite the parent's committed bump back to the older version.
+	dirs := make(map[string]bool, len(dependents))
+	for _, d := range dependents {
+		dirs[filepath.Clean(d)] = true
+	}
+	kept := dependents[:0:0]
+	for _, d := range dependents {
+		if dirs[filepath.Dir(filepath.Clean(d))] {
+			continue
+		}
+		kept = append(kept, d)
+	}
+
+	return kept, nil
 }
 
 // HasDependency checks if a go.mod contains a specific dependency

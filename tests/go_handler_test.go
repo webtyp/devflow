@@ -92,9 +92,11 @@ func TestFindDependentModules(t *testing.T) {
 	// Important: module name matches what dep1 requires
 	os.WriteFile(mainDir+"/go.mod", []byte("module github.com/test/main\n\ngo 1.20\n"), 0644)
 
-	// Dependent module 1
+	// Dependent module 1 + its child test submodule (both depend on main).
+	// FindDependentModules must fold dep1/tests into dep1 so UpdateDependents
+	// never runs both in parallel on the same tests/go.mod.
 	dep1Dir := tmpDir + "/dep1"
-	os.MkdirAll(dep1Dir, 0755)
+	os.MkdirAll(dep1Dir+"/tests", 0755)
 	dep1Mod := `module github.com/test/dep1
 
 go 1.20
@@ -102,6 +104,25 @@ go 1.20
 require github.com/test/main v0.0.1
 `
 	os.WriteFile(dep1Dir+"/go.mod", []byte(dep1Mod), 0644)
+	dep1TestsMod := `module github.com/test/dep1/tests
+
+go 1.20
+
+replace github.com/test/dep1 => ../
+
+require (
+	github.com/test/dep1 v0.0.1
+	github.com/test/main v0.0.1
+)
+`
+	os.WriteFile(dep1Dir+"/tests/go.mod", []byte(dep1TestsMod), 0644)
+
+	// Module whose parent does NOT depend on main, only its tests/ submodule does:
+	// that submodule must remain in the result.
+	onlySubDir := tmpDir + "/onlysub"
+	os.MkdirAll(onlySubDir+"/tests", 0755)
+	os.WriteFile(onlySubDir+"/go.mod", []byte("module github.com/test/onlysub\n\ngo 1.20\n"), 0644)
+	os.WriteFile(onlySubDir+"/tests/go.mod", []byte("module github.com/test/onlysub/tests\n\ngo 1.20\n\nrequire github.com/test/main v0.0.1\n"), 0644)
 
 	// Independent module
 	indepDir := tmpDir + "/indep"
@@ -117,12 +138,18 @@ require github.com/test/main v0.0.1
 		t.Fatal(err)
 	}
 
-	// Should find only dep1
-	if len(dependents) != 1 {
-		for _, d := range dependents {
-			t.Logf("Found: %s", d)
+	// Should find dep1 and onlysub/tests, never dep1/tests
+	want := map[string]bool{
+		dep1Dir:               true,
+		onlySubDir + "/tests": true,
+	}
+	if len(dependents) != len(want) {
+		t.Fatalf("Expected %d dependents (%v), got %d: %v", len(want), want, len(dependents), dependents)
+	}
+	for _, d := range dependents {
+		if !want[d] {
+			t.Errorf("Unexpected dependent %q (want only %v)", d, want)
 		}
-		t.Errorf("Expected 1 dependent, got %d", len(dependents))
 	}
 }
 
