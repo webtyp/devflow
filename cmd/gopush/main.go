@@ -27,6 +27,8 @@ Examples:
 
 Flags:
     --no-cascade   Publish this module only; do not update dependent modules
+    --cascade-only Publish nothing; update dependents to the version already tagged at HEAD
+                   (recovers a cascade that did not run). No message needed.
     --keep-replaces   Tag even if go.mod replaces a module that is not published
 
 `)
@@ -36,6 +38,7 @@ Flags:
 	var skipRace bool
 	var noCascade bool
 	var keepReplaces bool
+	var cascadeOnly bool
 	filteredArgs := []string{os.Args[0]}
 	for _, arg := range os.Args[1:] {
 		switch arg {
@@ -45,6 +48,8 @@ Flags:
 			noCascade = true
 		case "--keep-replaces":
 			keepReplaces = true
+		case "--cascade-only":
+			cascadeOnly = true
 		default:
 			filteredArgs = append(filteredArgs, arg)
 		}
@@ -52,13 +57,13 @@ Flags:
 
 	message, tag, isHelp := devflow.ParseCLIArgs(filteredArgs)
 
-	if isHelp || (len(filteredArgs) == 1 && !devflow.IsEnvironmentValid(".env")) {
+	if isHelp {
 		usage()
 		os.Exit(0)
 	}
 
-	// Message is mandatory if not in an active codejob session
-	if message == "" && !devflow.IsEnvironmentValid(".env") {
+	// Message is mandatory to publish, unless in an active codejob session
+	if !cascadeOnly && message == "" && !devflow.IsEnvironmentValid(".env") {
 		usage()
 		os.Exit(0)
 	}
@@ -85,6 +90,16 @@ Flags:
 	}
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(keepReplaces)
+
+	if cascadeOnly {
+		summary, err := goHandler.CascadeHead("")
+		if err != nil {
+			fmt.Println("Cascade failed:", err)
+			os.Exit(1)
+		}
+		fmt.Println(summary.Summary)
+		return
+	}
 
 	// Run Push with parsed options
 	summary, err := goHandler.Push(message, tag, false, skipRace, noCascade, false, false, false, "")

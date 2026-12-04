@@ -36,8 +36,19 @@ func (g *Go) headTagged() bool {
 	if g.rootDir == "" {
 		return true
 	}
+	return g.headTag() != ""
+}
+
+// headTag is the tag pointing at HEAD, or "" when HEAD has none.
+func (g *Go) headTag() string {
+	if g.rootDir == "" {
+		return ""
+	}
 	out, err := command.Exec("git", "-C", g.rootDir, "describe", "--tags", "--exact-match", "HEAD").Output()
-	return err == nil && strings.TrimSpace(string(out)) != ""
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // GoVersion reads the Go version from the go.mod file in the current directory.
@@ -214,6 +225,39 @@ func (g *Go) GetGit() gitmod.GitClient {
 
 // ErrPushBlockedActiveCodejob is returned by Push when the repo has an active codejob
 // session: publishing would move the base branch under the agent.
+// ErrCascadeNoHeadTag is returned by CascadeHead when HEAD carries no tag: there is no published version to cascade.
+const ErrCascadeNoHeadTag = "gopush --cascade-only: HEAD has no tag — publish it first with gopush 'message'"
+
+// dependentsSearchPath is where dependents are looked for: searchPath, else the workspace root
+// (modfind.WorkspaceRoot), else "..".
+func (g *Go) dependentsSearchPath(searchPath string) string {
+	if searchPath != "" {
+		return searchPath
+	}
+	if root := modfind.WorkspaceRoot(g.rootDir); root != "" {
+		return root
+	}
+	return ".."
+}
+
+// CascadeHead updates every dependent to the version already tagged at HEAD and publishes
+// nothing of this module. It recovers a cascade that did not run: a gopush --no-cascade, or
+// one interrupted before reaching its dependents.
+func (g *Go) CascadeHead(searchPath string) (gitmod.PushResult, error) {
+	tag := g.headTag()
+	if tag == "" {
+		return gitmod.PushResult{}, errors.New(ErrCascadeNoHeadTag)
+	}
+	modulePath, err := g.GetModulePath()
+	if err != nil {
+		return gitmod.PushResult{}, err
+	}
+	if err := g.UpdateDependents(modulePath, tag, g.dependentsSearchPath(searchPath)); err != nil {
+		return gitmod.PushResult{}, err
+	}
+	return gitmod.PushResult{Summary: "✅ Cascade of " + tag, Tag: tag}, nil
+}
+
 const ErrPushBlockedActiveCodejob = "gopush blocked: active codejob session (CODEJOB in .env) — the repo is under agent control; run 'codejob' to check status and close the loop before publishing"
 
 // Push executes the complete workflow for Go projects
@@ -241,12 +285,7 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		return gitmod.PushResult{}, errors.New(ErrPushBlockedActiveCodejob)
 	}
 
-	if searchPath == "" {
-		searchPath = modfind.WorkspaceRoot(g.rootDir)
-		if searchPath == "" {
-			searchPath = ".."
-		}
-	}
+	searchPath = g.dependentsSearchPath(searchPath)
 
 	summary := []string{}
 
