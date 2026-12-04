@@ -39,16 +39,22 @@ func (g *Go) headTagged() bool {
 	return g.headTag() != ""
 }
 
-// headTag is the tag pointing at HEAD, or "" when HEAD has none.
+// headTag is the root semver tag pointing at HEAD (ignoring submodule tags like stories/vX.Y.Z),
+// or "" when HEAD has none.
 func (g *Go) headTag() string {
-	if g.rootDir == "" {
-		return ""
+	var fallback string
+	for _, t := range g.headTags() {
+		if strings.Contains(t, "/") {
+			continue
+		}
+		if strings.HasPrefix(t, "v") {
+			return t
+		}
+		if fallback == "" {
+			fallback = t
+		}
 	}
-	out, err := command.Exec("git", "-C", g.rootDir, "describe", "--tags", "--exact-match", "HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return fallback
 }
 
 // GoVersion reads the Go version from the go.mod file in the current directory.
@@ -256,7 +262,11 @@ func (g *Go) CascadeHead(searchPath string) (gitmod.PushResult, error) {
 	if err != nil {
 		return gitmod.PushResult{}, err
 	}
-	if err := g.UpdateDependents(modulePath, tag, g.dependentsSearchPath(searchPath)); err != nil {
+	sp := g.dependentsSearchPath(searchPath)
+	if err := g.UpdateDependents(modulePath, tag, sp); err != nil {
+		return gitmod.PushResult{}, err
+	}
+	if err := g.cascadeSubmodules(modulePath, tag, sp); err != nil {
 		return gitmod.PushResult{}, err
 	}
 	return gitmod.PushResult{Summary: "✅ Cascade of " + tag, Tag: tag}, nil
@@ -295,8 +305,26 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 
 	// 0. Early exit if nothing to push
 	hasPending, _ := g.git.HasPendingChanges()
-	if !hasPending && (skipTag || g.headTagged()) {
+	if !hasPending && skipTag {
 		return gitmod.PushResult{Summary: "Nothing to push"}, nil
+	}
+	if !hasPending && g.headTagged() {
+		ht := g.headTag()
+		modPath, _ := g.GetModulePath()
+		if len(g.missingSubmoduleTags(modPath, ht)) == 0 {
+			return gitmod.PushResult{Summary: "Nothing to push"}, nil
+		}
+		created, err := g.publishSubmoduleTags(modPath, ht)
+		if err != nil {
+			return gitmod.PushResult{}, err
+		}
+		if !skipDependents {
+			if err := g.cascadeSubmodules(modPath, ht, searchPath); err != nil {
+				summary = append(summary, fmt.Sprintf("Warning: failed to scan submodule dependents: %v", err))
+			}
+		}
+		summary = append(summary, "✅ Submodule tags: "+strings.Join(created, ", "))
+		return gitmod.PushResult{Summary: strings.Join(summary, ", "), Tag: ht}, nil
 	}
 
 	// UNIVERSAL: If not a Go project, skip Go-specific steps
@@ -438,10 +466,22 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		return gitmod.PushResult{Summary: strings.Join(summary, ", "), Tag: createdTag}, nil
 	}
 
+	// 5.5 Publish tags for nested publishable submodules (e.g. stories/vX.Y.Z)
+	if createdTag != "" {
+		if subTags, err := g.publishSubmoduleTags(modulePath, createdTag); err != nil {
+			return gitmod.PushResult{}, err
+		} else if len(subTags) > 0 {
+			summary = append(summary, "✅ Submodule tags: "+strings.Join(subTags, ", "))
+		}
+	}
+
 	// 6. Update dependent modules (only if we have a valid tag)
 	if !skipDependents && createdTag != "" {
 		if err := g.UpdateDependents(modulePath, createdTag, searchPath); err != nil {
 			summary = append(summary, fmt.Sprintf("Warning: failed to scan dependents: %v", err))
+		}
+		if err := g.cascadeSubmodules(modulePath, createdTag, searchPath); err != nil {
+			summary = append(summary, fmt.Sprintf("Warning: failed to scan submodule dependents: %v", err))
 		}
 	}
 

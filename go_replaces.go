@@ -85,12 +85,44 @@ func publishedTag(dir string) (tag, why string) {
 	if status, err := git("status", "--porcelain"); err != nil || status != "" {
 		return "", "uncommitted work"
 	}
-	tag, err := git("describe", "--tags", "--exact-match", "HEAD")
-	if err != nil || tag == "" {
+	prefix, _ := git("rev-parse", "--show-prefix")
+	tagsOut, err := git("tag", "--points-at", "HEAD")
+	if err != nil || tagsOut == "" {
 		return "", "HEAD has no tag"
 	}
-	if remote, err := git("ls-remote", "--tags", "origin", tag); err != nil || remote == "" {
-		return "", "tag " + tag + " is not pushed"
+	var fullTag string
+	for _, line := range strings.Split(tagsOut, "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		if prefix == "" {
+			if strings.Contains(t, "/") {
+				continue
+			}
+			if strings.HasPrefix(t, "v") {
+				fullTag = t
+				break
+			}
+			if fullTag == "" {
+				fullTag = t
+			}
+		} else if strings.HasPrefix(t, prefix) {
+			rest := strings.TrimPrefix(t, prefix)
+			if !strings.Contains(rest, "/") {
+				fullTag = t
+				break
+			}
+		}
 	}
-	return tag, ""
+	if fullTag == "" {
+		if prefix != "" {
+			return "", "HEAD has no " + prefix + " tag"
+		}
+		return "", "HEAD has no tag"
+	}
+	if remote, err := git("ls-remote", "--tags", "origin", fullTag); err != nil || remote == "" {
+		return "", "tag " + fullTag + " is not pushed"
+	}
+	return strings.TrimPrefix(fullTag, prefix), ""
 }

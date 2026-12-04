@@ -1,13 +1,15 @@
 package devflow_test
 
 import (
-	gitmod "webtyp.com/git"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"webtyp.com/devflow"
+	gitmod "webtyp.com/git"
 )
 
 // testCreateGoModule duplicated here because I cannot access it from other files easily in this env it seems?
@@ -100,5 +102,157 @@ func TestInternalSubmoduleHandling(t *testing.T) {
 	}
 	if !strings.Contains(string(content), "github.com/parent => ../") {
 		t.Errorf("Block should contain module path, got:\n%s", string(content))
+	}
+}
+
+func runGitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// setupSubmoduleRepo creates a workspace containing a repo with a publishable
+// stories/ submodule, a private tests/ submodule, a local bare remote, and an
+// external consumer depending on the stories/ submodule.
+func setupSubmoduleRepo(t *testing.T) (ws, repoDir, bareDir string) {
+	t.Helper()
+	ws = t.TempDir()
+	bareDir = filepath.Join(ws, "origin.git")
+	repoDir = filepath.Join(ws, "mod")
+	consumerDir := filepath.Join(ws, "consumer")
+
+	os.MkdirAll(bareDir, 0o755)
+	runGitIn(t, bareDir, "init", "--bare", "-b", "main")
+
+	os.MkdirAll(filepath.Join(repoDir, "stories"), 0o755)
+	os.MkdirAll(filepath.Join(repoDir, "tests"), 0o755)
+	os.MkdirAll(consumerDir, 0o755)
+
+	runGitIn(t, repoDir, "init", "-b", "main")
+	runGitIn(t, repoDir, "config", "user.name", "Test")
+	runGitIn(t, repoDir, "config", "user.email", "t@t.com")
+	runGitIn(t, repoDir, "remote", "add", "origin", bareDir)
+
+	os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module github.com/test/mod\n\ngo 1.24\n"), 0o644)
+	os.WriteFile(filepath.Join(repoDir, "mod.go"), []byte("package mod\n"), 0o644)
+	os.WriteFile(filepath.Join(repoDir, "stories", "go.mod"), []byte("module github.com/test/mod/stories\n\ngo 1.24\n\nrequire github.com/test/mod v0.0.1\nreplace github.com/test/mod => ../\n"), 0o644)
+	os.WriteFile(filepath.Join(repoDir, "stories", "stories.go"), []byte("package stories\n"), 0o644)
+	os.WriteFile(filepath.Join(repoDir, "tests", "go.mod"), []byte("module github.com/test/mod/tests\n\ngo 1.24\n\nrequire github.com/test/mod v0.0.1\nreplace github.com/test/mod => ../\n"), 0o644)
+	os.WriteFile(filepath.Join(repoDir, "tests", "mod_test.go"), []byte("package tests\n"), 0o644)
+
+	os.WriteFile(filepath.Join(consumerDir, "go.mod"), []byte("module github.com/test/consumer\n\ngo 1.24\n\nrequire github.com/test/mod/stories v0.0.1\n"), 0o644)
+	os.WriteFile(filepath.Join(consumerDir, "main.go"), []byte("package main\n"), 0o644)
+
+	return ws, repoDir, bareDir
+}
+
+func TestPush_TagsAndCascadesPublishableSubmodule(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	ws, repoDir, bareDir := setupSubmoduleRepo(t)
+	defer testChdir(t, repoDir)()
+
+	git, err := gitmod.NewGit()
+	if err != nil {
+		t.Fatalf("NewGit: %v", err)
+	}
+	git.SetRootDir(repoDir)
+	gh, err := devflow.NewGo(git)
+	if err != nil {
+		t.Fatalf("NewGo: %v", err)
+	}
+	gh.SetRootDir(repoDir)
+	gh.SetRetryConfig(time.Millisecond, 1)
+
+	var console []string
+	gh.SetConsoleOutput(func(s string) { console = append(console, s) })
+
+	res, err := gh.Push("feat: initial release", "", true, true, false, true, false, true, ws)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if res.Tag != "v0.0.1" {
+		t.Fatalf("Tag = %q, want v0.0.1", res.Tag)
+	}
+
+	remoteTags := runGitIn(t, bareDir, "tag", "-l")
+	if !strings.Contains(remoteTags, "stories/v0.0.1") {
+		t.Errorf("remote missing stories/v0.0.1; got tags:\n%s", remoteTags)
+	}
+	if strings.Contains(remoteTags, "tests/v0.0.1") {
+		t.Errorf("private tests/ submodule must not be tagged; got tags:\n%s", remoteTags)
+	}
+	// consumer depends only on github.com/test/mod/stories, so reaching WaitForVersionAvailable
+	// proves cascadeSubmodules invoked UpdateDependents for the submodule.
+	if !strings.Contains(strings.Join(console, "\n"), "v0.0.1") {
+		t.Errorf("expected submodule cascade to run for stories@v0.0.1, got console:\n%v", console)
+	}
+}
+
+func TestPush_MissingSubmoduleTagOnTaggedHeadPublishesIt(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	ws, repoDir, bareDir := setupSubmoduleRepo(t)
+	runGitIn(t, repoDir, "add", ".")
+	runGitIn(t, repoDir, "commit", "-m", "init")
+	runGitIn(t, repoDir, "tag", "v0.0.1")
+	runGitIn(t, repoDir, "push", "-u", "origin", "main", "v0.0.1")
+
+	defer testChdir(t, repoDir)()
+	git, _ := gitmod.NewGit()
+	git.SetRootDir(repoDir)
+	gh, _ := devflow.NewGo(git)
+	gh.SetRootDir(repoDir)
+	gh.SetRetryConfig(time.Millisecond, 1)
+
+	var console []string
+	gh.SetConsoleOutput(func(s string) { console = append(console, s) })
+
+	res, err := gh.Push("chore: publish stories", "", true, true, false, true, false, true, ws)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if res.Summary == "Nothing to push" {
+		t.Fatalf("Push returned %q even though stories/v0.0.1 was missing", res.Summary)
+	}
+
+	remoteTags := runGitIn(t, bareDir, "tag", "-l")
+	if !strings.Contains(remoteTags, "stories/v0.0.1") {
+		t.Errorf("remote missing stories/v0.0.1; got tags:\n%s", remoteTags)
+	}
+	if !strings.Contains(strings.Join(console, "\n"), "v0.0.1") {
+		t.Errorf("expected submodule cascade to run for stories@v0.0.1, got console:\n%v", console)
+	}
+}
+
+func TestCascadeHead_PicksRootTagOverSubmoduleTag(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	ws, repoDir, _ := setupSubmoduleRepo(t)
+	runGitIn(t, repoDir, "add", ".")
+	runGitIn(t, repoDir, "commit", "-m", "init")
+	runGitIn(t, repoDir, "tag", "v0.0.1")
+	runGitIn(t, repoDir, "tag", "stories/v0.0.1")
+
+	defer testChdir(t, repoDir)()
+	git, _ := gitmod.NewGit()
+	git.SetRootDir(repoDir)
+	gh, _ := devflow.NewGo(git)
+	gh.SetRootDir(repoDir)
+	gh.SetRetryConfig(time.Millisecond, 1)
+
+	var console []string
+	gh.SetConsoleOutput(func(s string) { console = append(console, s) })
+
+	res, err := gh.CascadeHead(ws)
+	if err != nil {
+		t.Fatalf("CascadeHead: %v", err)
+	}
+	if res.Tag != "v0.0.1" {
+		t.Fatalf("Tag = %q, want v0.0.1 (not stories/v0.0.1)", res.Tag)
+	}
+	if !strings.Contains(strings.Join(console, "\n"), "v0.0.1") {
+		t.Errorf("expected submodule cascade to run for stories@v0.0.1, got console:\n%v", console)
 	}
 }
