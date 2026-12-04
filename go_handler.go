@@ -90,8 +90,12 @@ func CodejobPhaseOf(dir string) CodejobPhase {
 const (
 	CascadeStatusPublished = "published"
 	CascadeStatusDepsOnly  = "deps only"
-	CascadeStatusSkipped   = "skipped"
-	CascadeStatusFailed    = "failed"
+	// CascadeStatusLocal: the dependent's go.mod/go.sum carried the developer's own uncommitted edits,
+	// so the bump is written into the working tree beside them and nothing is committed: it is
+	// published with that work, never left behind.
+	CascadeStatusLocal   = "updated locally"
+	CascadeStatusSkipped = "skipped"
+	CascadeStatusFailed  = "failed"
 )
 
 // NewGo creates a new Go handler and verifies Go installation
@@ -550,17 +554,14 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 		}
 	}
 
-	// The developer's own uncommitted edits of go.mod/go.sum are not ours to mix into an automatic commit
-	// nor to throw away when the gate fails: such a dependent is skipped before anything is written.
+	// The developer's own uncommitted edits of go.mod/go.sum are not ours to commit: the bump is written
+	// beside them in the working tree and nothing is committed (CascadeStatusLocal). A failure restores
+	// the exact bytes found, edits included.
 	dirty, err := uncommittedModFiles(depDir, modFiles)
 	if err != nil {
 		return g.reportFail(depName, fmt.Errorf("git status failed: %w", err))
 	}
-	if len(dirty) > 0 {
-		reason := strings.Join(dirty, ", ") + " has uncommitted changes"
-		g.consoleOutput(fmt.Sprintf("📦 %s → skip (%s) ⏭", depName, reason))
-		return CascadeOutcome{Status: CascadeStatusSkipped, Reason: reason}, nil
-	}
+	localOnly := len(dirty) > 0
 
 	// A failed attempt puts back the exact bytes it found. `git checkout --` would also discard edits that
 	// were already there before this attempt began.
@@ -622,6 +623,14 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 			rel := filepath.Base(sub)
 			return g.reportFail(depName, fmt.Errorf("go mod tidy failed in %s: %s", rel, extractFirstFailure(output)))
 		}
+	}
+
+	if localOnly {
+		// No gate: nothing is published here; the developer's own gopush gates this tree with the bump in it.
+		reason := strings.Join(dirty, ", ") + " has uncommitted changes — commit the bump with that work"
+		g.consoleOutput(fmt.Sprintf("📦 %s → %s (%s) ⚠", depName, CascadeStatusLocal, reason))
+		success = true
+		return CascadeOutcome{Status: CascadeStatusLocal, Reason: reason}, nil
 	}
 
 	_, _ = command.RunInDir(depDir, "go", "generate", "./...")

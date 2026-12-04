@@ -30,7 +30,7 @@ type CascadeEntry struct {
 // CascadeOutcome is the typed result of processing one node. It replaces the
 // previous convention of encoding the status inside a free-form string.
 type CascadeOutcome struct {
-	Status  string // CascadeStatusPublished | CascadeStatusDepsOnly | CascadeStatusSkipped
+	Status  string // CascadeStatusPublished | CascadeStatusDepsOnly | CascadeStatusLocal | CascadeStatusSkipped
 	Version string // set only when Status == CascadeStatusPublished
 	Reason  string // human-readable, e.g. "codejob session active"
 }
@@ -289,7 +289,7 @@ func (g *Go) printCascadeReport(report CascadeReport) {
 			icon = "❌"
 		case CascadeStatusSkipped:
 			icon = "⏭"
-		case CascadeStatusDepsOnly:
+		case CascadeStatusDepsOnly, CascadeStatusLocal:
 			icon = "⚠"
 		}
 		g.consoleOutput(fmt.Sprintf("%s %-30s %-10s %s", icon, e.ModulePath, e.Status, e.Detail))

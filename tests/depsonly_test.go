@@ -102,10 +102,11 @@ func TestDepsOnly_RefusedWhenCleanTreeDoesNotCompile(t *testing.T) {
 	}
 }
 
-// TestDepsOnly_UncommittedGoModIsLeftUntouched: a dependent whose go.mod has the developer's own uncommitted
-// edits (a bump, a replace) is skipped before anything is written. Mutating it would mix those edits into the
-// automatic deps-only commit, and a failed gate would throw them away (2026-11-10, webtyp/app).
-func TestDepsOnly_UncommittedGoModIsLeftUntouched(t *testing.T) {
+// TestDepsOnly_UncommittedGoModGetsTheBumpWithoutACommit: a dependent whose go.mod has the developer's own
+// uncommitted edits (a bump, a replace) gets the bump written beside them and nothing is committed. Skipping it
+// left the dependent behind for its next publish (2026-12-04, mjosefa-cms on sitec); committing would mix the
+// developer's edits into an automatic commit (2026-11-10, webtyp/app).
+func TestDepsOnly_UncommittedGoModGetsTheBumpWithoutACommit(t *testing.T) {
 	depDir := filepath.Join(t.TempDir(), "myapp")
 	os.MkdirAll(depDir, 0o755)
 	committed := "module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0\n"
@@ -144,13 +145,17 @@ func TestDepsOnly_UncommittedGoModIsLeftUntouched(t *testing.T) {
 
 	outcome, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "")
 	if err != nil {
-		t.Fatalf("an uncommitted go.mod is a skip, not a failure: %v", err)
+		t.Fatalf("an uncommitted go.mod is a local update, not a failure: %v", err)
 	}
-	if outcome.Status != devflow.CascadeStatusSkipped || !strings.Contains(outcome.Reason, "go.mod") {
-		t.Errorf("want a skip that names go.mod, got %+v", outcome)
+	if outcome.Status != devflow.CascadeStatusLocal || !strings.Contains(outcome.Reason, "go.mod") {
+		t.Errorf("want a local update that names go.mod, got %+v", outcome)
 	}
-	if after, _ := os.ReadFile(filepath.Join(depDir, "go.mod")); string(after) != developerEdit {
-		t.Errorf("the developer's go.mod must be untouched, got:\n%s", after)
+	after, _ := os.ReadFile(filepath.Join(depDir, "go.mod"))
+	if !strings.HasPrefix(string(after), developerEdit) || !strings.Contains(string(after), "// tidy") {
+		t.Errorf("the developer's edits must stay and the bump (go get + tidy) be written beside them, got:\n%s", after)
+	}
+	if n, _ := exec.Command("git", "-C", depDir, "rev-list", "--count", "HEAD").Output(); strings.TrimSpace(string(n)) != "1" {
+		t.Errorf("nothing may be committed in a dependent with uncommitted go.mod edits, commits = %s", n)
 	}
 }
 
