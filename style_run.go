@@ -22,7 +22,10 @@ func noPackagesToVet(output string) bool {
 // and the unused analyzer (U1000 via `<this binary>`) over the module.
 // It returns the combined output and whether the step failed. The error is set only
 // when the gotest binary cannot be located.
-func (g *Go) runStyle(runAll bool) (output string, failed bool, err error) {
+func (g *Go) runStyle(runAll bool, pkgs []string) (output string, failed bool, err error) {
+	if len(pkgs) == 0 {
+		return "", false, nil // only frontend/ code: the browser pass checks it
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return "", true, fmt.Errorf("style: cannot locate the gotest binary: %w", err)
@@ -34,8 +37,8 @@ func (g *Go) runStyle(runAll bool) (output string, failed bool, err error) {
 		vetArgs = append(vetArgs, "-tags=integration")
 		unusedArgs = append(unusedArgs, "-tags=integration")
 	}
-	vetArgs = append(vetArgs, "./...")
-	unusedArgs = append(unusedArgs, "./...")
+	vetArgs = append(vetArgs, pkgs...)
+	unusedArgs = append(unusedArgs, pkgs...)
 
 	vetOut, vetFailed := g.runStyleCmd(styleToolEnv, "go", vetArgs...)
 	unusedOut, unusedFailed := g.runStyleCmd(unusedToolEnv, self, unusedArgs...)

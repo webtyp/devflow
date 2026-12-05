@@ -31,12 +31,11 @@ require (
 	webtyp.com/calendar v0.1.0 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/escape v0.1.0 // indirect
-	webtyp.com/fetch v0.1.34 // indirect
-	webtyp.com/files v0.0.4 // indirect
+	webtyp.com/fetch v0.1.30 // indirect
 	webtyp.com/fmt v1.0.4 // indirect
 	webtyp.com/json v0.5.40 // indirect
 	webtyp.com/router v0.5.11 // indirect
-	webtyp.com/time v0.6.7 // indirect
+	webtyp.com/time v0.6.8 // indirect
 	webtyp.com/unixid v0.3.1 // indirect
 	webtyp.com/webauthn v0.1.16 // indirect
 )

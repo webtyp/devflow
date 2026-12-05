@@ -1,0 +1,229 @@
+package devflow
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// The sides of a repo (BUILD_DESTINATIONS D25, D34): the root is shared, frontend/ is browser code, backend/ server and
+// edge code, buildassets/ code that only runs while sitec builds (asset producers; a whole build-time library imports the
+// marker webtyp.com/buildassets instead, and sitec refuses a shipped module that reaches it); the imports of each main
+// decide what enters its binary. The page and the edge are JavaScript (goesm), only
+// Web Workers are WebAssembly, so the one place a wasm tag belongs is a Web Worker's main.go, where it picks the compiler.
+const (
+	frontendFolder    = "frontend"
+	backendFolder     = "backend"
+	buildAssetsFolder = "buildassets"
+	buildAssetsMarker = "webtyp.com/buildassets" // a whole build-time library imports it once (css, widget/style)
+	sidesLabel        = "sides"
+	workerFolder      = "webworker"  // a library's Web Worker: <lib>/webworker/main.go
+	workersFolder     = "webworkers" // an app's Web Workers: web/webworkers/<name>/main.go
+
+	// sidesAreErrors turns the sides report from a warning into a failure (D29): it flips when every repo of the
+	// ecosystem reports nothing.
+	sidesAreErrors = false
+
+	sideRootImportsFrontend = "%s: the shared root imports %s; the root never imports a frontend/ or backend/ package"
+	sideFrontendImportsBack = "%s: frontend code imports %s; backend code never reaches the browser"
+	sideImportsBuildAssets  = "%s: imports %s, build-time code; only a buildassets/ folder or a library that imports webtyp.com/buildassets may import it"
+	sideWasmTag             = "%s: //go:build %s; a wasm tag belongs only on a Web Worker's main.go: browser code goes to frontend/, server code to backend/, and what differs by platform is passed in by the main (BUILD_DESTINATIONS D34)"
+)
+
+// SidesReport lists what breaks the three places of a repo, one verbatim line per problem, sorted.
+type SidesReport struct {
+	Problems []string
+}
+
+// CheckSides reads every non-test Go file of the module at rootDir (nested modules, tests/, testdata/ and folders
+// starting with _ or . are skipped) and reports the root importing frontend/ or backend/, frontend/ importing a
+// backend package, and a build constraint naming wasm anywhere but a Web Worker's main.go.
+//
+//	r, err := devflow.CheckSides("."); for _, p := range r.Problems { fmt.Println(p) }
+func CheckSides(rootDir string) (SidesReport, error) {
+	var report SidesReport
+	fset := token.NewFileSet()
+	buildAssetsLibs := markedBuildAssetsDirs(rootDir, fset)
+	err := filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path == rootDir {
+				return nil
+			}
+			name := d.Name()
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "vendor" || name == "testdata" || name == "tests" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir // a nested module checks itself
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(rootDir, path)
+		rel = filepath.ToSlash(rel)
+		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			return nil // vet reports syntax errors
+		}
+		side := sideOf(filepath.ToSlash(filepath.Dir(rel)))
+		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) {
+			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmTag, rel, c))
+		}
+		buildAssetsCode := hasElement(filepath.ToSlash(filepath.Dir(rel)), buildAssetsFolder) || buildAssetsLibs[filepath.Dir(path)]
+		for _, imp := range f.Imports {
+			p := strings.Trim(imp.Path.Value, `"`)
+			switch {
+			case !buildAssetsCode && hasElement(p, buildAssetsFolder) && p != buildAssetsMarker:
+				report.Problems = append(report.Problems, fmt.Sprintf(sideImportsBuildAssets, rel, p))
+			case side == "" && isLocalSide(rootDir, p):
+				report.Problems = append(report.Problems, fmt.Sprintf(sideRootImportsFrontend, rel, p))
+			case side == frontendFolder && hasElement(p, backendFolder):
+				report.Problems = append(report.Problems, fmt.Sprintf(sideFrontendImportsBack, rel, p))
+			}
+		}
+		return nil
+	})
+	sort.Strings(report.Problems)
+	return report, err
+}
+
+// markedBuildAssetsDirs: the directories whose package imports webtyp.com/buildassets in a non-test file — a whole
+// build-time library, which may import other build-time code.
+func markedBuildAssetsDirs(rootDir string, fset *token.FileSet) map[string]bool {
+	dirs := map[string]bool{}
+	_ = filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			return nil
+		}
+		for _, imp := range f.Imports {
+			if strings.Trim(imp.Path.Value, `"`) == buildAssetsMarker {
+				dirs[filepath.Dir(path)] = true
+			}
+		}
+		return nil
+	})
+	return dirs
+}
+
+// sideOf answers backend, frontend or "" (shared) for a directory relative to the module root.
+func sideOf(relDir string) string {
+	if hasElement(relDir, backendFolder) {
+		return backendFolder
+	}
+	if hasElement(relDir, frontendFolder) {
+		return frontendFolder
+	}
+	return ""
+}
+
+func hasElement(path, element string) bool {
+	for _, el := range strings.Split(path, "/") {
+		if el == element {
+			return true
+		}
+	}
+	return false
+}
+
+// isLocalSide: an import of this module's own frontend/ or backend/ packages.
+func isLocalSide(rootDir, importPath string) bool {
+	mod := moduleNameOf(rootDir)
+	if mod == "" || (importPath != mod && !strings.HasPrefix(importPath, mod+"/")) {
+		return false
+	}
+	return sideOf(strings.TrimPrefix(importPath, mod)) != ""
+}
+
+func moduleNameOf(rootDir string) string {
+	data, err := os.ReadFile(filepath.Join(rootDir, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"`)
+		}
+	}
+	return ""
+}
+
+// buildConstraint returns the expression of the file's //go:build line, "" when it has none.
+func buildConstraint(comments []*ast.CommentGroup, pkgPos token.Pos) string {
+	for _, g := range comments {
+		if g.Pos() >= pkgPos {
+			break
+		}
+		for _, c := range g.List {
+			if rest, ok := strings.CutPrefix(c.Text, "//go:build "); ok {
+				return strings.TrimSpace(rest)
+			}
+		}
+	}
+	return ""
+}
+
+// isWorkerMain: the main.go of a webworker/ folder (a library's, or web/webworkers/<name>/ of an app): the one file
+// whose wasm tag is right, because it picks the compiler sitec uses (sitec.WorkerRuntime).
+func isWorkerMain(rel string) bool {
+	if filepath.Base(rel) != "main.go" {
+		return false
+	}
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	return filepath.Base(dir) == workerFolder || filepath.Base(filepath.Dir(dir)) == workersFolder
+}
+
+func namesWasm(expr string) bool {
+	for _, tok := range strings.FieldsFunc(expr, func(r rune) bool { return strings.ContainsRune(" !&|()", r) }) {
+		if tok == "wasm" {
+			return true
+		}
+	}
+	return false
+}
+
+// nativePackages is what the native passes (vet, style, tests, coverage) build: "./..." when the module has no
+// frontend/ package, otherwise every package of the module except those under a frontend/ folder, which only build
+// for js/wasm and are checked by the browser pass. frontendPkgs are those left out.
+func nativePackages(dir string, runAll bool) (native, frontendPkgs []string) {
+	args := []string{"list", "-e", "-f", "{{.ImportPath}}"}
+	if runAll {
+		args = append(args, "-tags=integration")
+	}
+	args = append(args, "./...")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return []string{"./..."}, nil
+	}
+	var all []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		if hasElement(line, frontendFolder) {
+			frontendPkgs = append(frontendPkgs, line)
+			continue
+		}
+		all = append(all, line)
+	}
+	if len(frontendPkgs) == 0 {
+		return []string{"./..."}, nil
+	}
+	return all, frontendPkgs // all is empty when the module is only frontend code: the native passes then build nothing
+}

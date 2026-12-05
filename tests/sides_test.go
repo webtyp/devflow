@@ -1,0 +1,77 @@
+package devflow_test
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"webtyp.com/devflow"
+)
+
+// writeModule writes files (path → source) under a new module example.com/lib.
+func writeModule(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	files["go.mod"] = "module example.com/lib\n\ngo 1.26\n"
+	for name, src := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestSides_ThreePlacesReportNothing(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":                  "package lib\n\nfunc Name() string { return \"a\" }\n",
+		"frontend/screen.go":      "package frontend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
+		"backend/store.go":        "package backend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
+		"glyph/buildassets/svg.go":  "package buildassets\n\nfunc Def() {}\n",
+		"widget/buildassets/css.go": "package buildassets\n\nimport _ \"example.com/lib/glyph/buildassets\"\n",
+		// a whole build-time library: it imports the marker, so it may import build-time code
+		"style/style.go":     "package style\n\nimport (\n\t_ \"webtyp.com/buildassets\"\n\t_ \"example.com/lib/glyph/buildassets\"\n)\n",
+		"tests/lib_wasm.go":  "//go:build wasm\n\npackage tests\n",
+		"frontend/x_test.go": "//go:build wasm\n\npackage frontend\n",
+		// the one place a wasm tag belongs: a Web Worker's main picks its compiler (sitec.WorkerRuntime)
+		"webworker/main.go":            "//go:build wasm && tinygo\n\npackage main\n",
+		"web/webworkers/model/main.go": "//go:build wasm && !tinygo\n\npackage main\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	if err != nil || len(report.Problems) != 0 {
+		t.Fatalf("err %v, problems %v; want none", err, report.Problems)
+	}
+}
+
+func TestSides_ReportsEachBrokenRule(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":                 "package lib\n\nimport _ \"example.com/lib/backend\"\n",
+		"lib_wasm.go":            "//go:build wasm\n\npackage lib\n",
+		"css.go":                 "//go:build !wasm\n\npackage lib\n",
+		"frontend/screen.go":     "package frontend\n\nimport _ \"webtyp.com/appkit/backend\"\n",
+		"backend/disk.go":        "//go:build !wasm\n\npackage backend\n",
+		"glyph/buildassets/svg.go": "package buildassets\n",
+		"frontend/icon.go":       "package frontend\n\nimport _ \"example.com/lib/glyph/buildassets\"\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	const why = "; a wasm tag belongs only on a Web Worker's main.go: browser code goes to frontend/, server code to backend/, and what differs by platform is passed in by the main (BUILD_DESTINATIONS D34)"
+	want := []string{
+		"backend/disk.go: //go:build !wasm" + why,
+		"css.go: //go:build !wasm" + why,
+		"frontend/icon.go: imports example.com/lib/glyph/buildassets, build-time code; only a buildassets/ folder or a library that imports webtyp.com/buildassets may import it",
+		"frontend/screen.go: frontend code imports webtyp.com/appkit/backend; backend code never reaches the browser",
+		"lib.go: the shared root imports example.com/lib/backend; the root never imports a frontend/ or backend/ package",
+		"lib_wasm.go: //go:build wasm" + why,
+	}
+	if err != nil || !reflect.DeepEqual(report.Problems, want) {
+		t.Fatalf("err %v\ngot  %q\nwant %q", err, report.Problems, want)
+	}
+}

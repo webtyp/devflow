@@ -106,33 +106,58 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	var vetOutput string
 	var vetErr error
 	var enableWasmTests bool
+	var rootWasmPkgs []string // set when only frontend/ has browser tests: the packages the browser pass runs
 	var styleOutput string
 	var styleFailed bool
 	var styleErr error
+
+	// The native passes never build frontend/ (BUILD_DESTINATIONS D26): it only exists for js/wasm and the browser
+	// pass checks it. A module without frontend/ keeps "./...".
+	nativePkgs, frontendPkgs := nativePackages(g.rootDir, runAll)
 
 	wg1.Add(3)
 
 	// Style: staticcheck SA, S and QF checks (async, see style.go)
 	go func() {
 		defer wg1.Done()
-		styleOutput, styleFailed, styleErr = g.runStyle(runAll)
+		styleOutput, styleFailed, styleErr = g.runStyle(runAll, nativePkgs)
 	}()
 
-	// Go Vet (async)
+	// Go Vet (async): native packages natively, frontend/ for js/wasm
 	go func() {
 		defer wg1.Done()
-		vetArgs := []string{"vet"}
+		tagArgs := []string{}
 		if runAll {
-			vetArgs = append(vetArgs, "-tags=integration")
+			tagArgs = append(tagArgs, "-tags=integration")
 		}
-		vetArgs = append(vetArgs, "./...")
-		vetOutput, vetErr = command.RunInDir(g.rootDir, "go", vetArgs...)
+		if len(nativePkgs) > 0 {
+			vetOutput, vetErr = command.RunInDir(g.rootDir, "go", append(append([]string{"vet"}, tagArgs...), nativePkgs...)...)
+		}
+		if len(frontendPkgs) > 0 && vetErr == nil {
+			cmd := exec.Command("go", append(append([]string{"vet"}, tagArgs...), frontendPkgs...)...)
+			cmd.Dir = g.rootDir
+			cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+			out, err := cmd.CombinedOutput()
+			vetOutput += string(out)
+			vetErr = err
+		}
 	}()
 
-	// Check for WASM test files (async)
+	// Check for WASM test files (async): wasm-only test files, or tests in a frontend/ package
 	go func() {
 		defer wg1.Done()
 		enableWasmTests = g.wasmEnabledIn(g.rootDir, runAll)
+		if !enableWasmTests && len(frontendPkgs) > 0 {
+			// Only frontend/ asks for the browser: the browser pass runs frontend/ alone (D26, each folder on its
+			// platform); the shared root and tests/ already ran natively and may read the disk.
+			pkgs, _ := g.listWasmTestPackages(g.rootDir, runAll, "")
+			for _, p := range pkgs {
+				if hasElement(p, frontendFolder) {
+					rootWasmPkgs = append(rootWasmPkgs, p)
+				}
+			}
+			enableWasmTests = len(rootWasmPkgs) > 0
+		}
 	}()
 
 	wg1.Wait()
@@ -193,13 +218,17 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	tmpCovDir, _ := os.MkdirTemp("", "gotest-cov")
 	defer os.RemoveAll(tmpCovDir)
 	coverProfilePath := fmt.Sprintf("%s/cover.out", tmpCovDir)
-	testArgs := []string{"test", "-v", "-cover", "-coverpkg=./...", fmt.Sprintf("-coverprofile=%s", coverProfilePath), "-count=1", timeoutFlag}
+	coverPkgs := "./..."
+	if len(frontendPkgs) > 0 {
+		coverPkgs = strings.Join(nativePkgs, ",")
+	}
+	testArgs := []string{"test", "-v", "-cover", "-coverpkg=" + coverPkgs, fmt.Sprintf("-coverprofile=%s", coverProfilePath), "-count=1", timeoutFlag}
 
 	if runAll {
 		testArgs = append(testArgs, "-tags=integration")
 	}
 
-	testArgs = append(testArgs, "./...")
+	testArgs = append(testArgs, nativePkgs...)
 	if !skipRace {
 		testArgs = append(testArgs[:1], append([]string{"-race"}, testArgs[1:]...)...)
 	}
@@ -359,7 +388,11 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 				if dir != g.rootDir {
 					coverPkg = covPkgFlag
 				}
-				res := g.runWasmIn(dir, coverPkg, runAll, timeoutSec)
+				var only []string
+				if dir == g.rootDir {
+					only = rootWasmPkgs
+				}
+				res := g.runWasmIn(dir, coverPkg, only, runAll, timeoutSec)
 				wasmTestOutput += res.output + "\n"
 
 				rel, _ := filepath.Rel(g.rootDir, dir)
@@ -460,6 +493,17 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 			testStatus = "Failed"
 			g.consoleOutput(strings.Join(report.Problems, "\n"))
 		}
+	}
+
+	// The three places of the repo (BUILD_DESTINATIONS D28): a warning until the ecosystem's list is empty (D29).
+	if sides, err := CheckSides(g.rootDir); err == nil && len(sides.Problems) > 0 {
+		if sidesAreErrors {
+			addMsg(false, sidesLabel)
+			testStatus = "Failed"
+		} else {
+			msgs = append(msgs, fmt.Sprintf("%s ⚠️ %d", sidesLabel, len(sides.Problems)))
+		}
+		g.consoleOutput(strings.Join(sides.Problems, "\n"))
 	}
 
 	// Report consolidated coverage
@@ -1088,10 +1132,15 @@ type wasmRun struct {
 	coverage string   // calculateAverageCoverage(output), "0" if none
 }
 
-func (g *Go) runWasmIn(dir, coverPkg string, runAll bool, timeoutSec int) wasmRun {
+// runWasmIn runs the browser tests of dir: the packages in only when given, else every package that builds for wasm.
+func (g *Go) runWasmIn(dir, coverPkg string, only []string, runAll bool, timeoutSec int) wasmRun {
 	execArg := g.wasmExecArg()
 	testArgs := []string{"test", "-exec", execArg, "-v", "-cover", "-coverpkg=" + coverPkg, "-count=1"}
-	testArgs = append(testArgs, g.wasmTestPackages(dir, runAll, "")...)
+	if len(only) > 0 {
+		testArgs = append(testArgs, only...)
+	} else {
+		testArgs = append(testArgs, g.wasmTestPackages(dir, runAll, "")...)
+	}
 
 	wasmCtx, wasmCancel := context.WithTimeout(context.Background(), g.wasmTimeout(timeoutSec))
 	defer wasmCancel()
