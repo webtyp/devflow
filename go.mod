@@ -16,7 +16,7 @@ require (
 	webtyp.com/lang v0.1.24
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.40
-	webtyp.com/model v0.2.26
+	webtyp.com/model v0.2.30
 	webtyp.com/modfind v0.0.11
 	webtyp.com/wizard v0.0.30
 )
