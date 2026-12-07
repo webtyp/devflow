@@ -13,7 +13,7 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.10
 	webtyp.com/keyring v0.2.10
-	webtyp.com/lang v0.1.24
+	webtyp.com/lang v0.1.25
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.45
 	webtyp.com/model v0.2.30
