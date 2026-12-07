@@ -15,11 +15,6 @@ import (
 // DEV_AUTOLOGIN — is invisible to a default `go test ./...`.
 const devTag = "dev"
 
-// browserTag is the destination tag of the browser binary: only the client
-// compiler passes it (-tags browser). Files gated on it run only in js/wasm,
-// in headless Chrome.
-const browserTag = "browser"
-
 // hasTaggedFiles reports whether any .go file under root (submodules
 // included) carries a build constraint that only holds with the given tag set.
 // `//go:build !tag` is the default build and does not count.

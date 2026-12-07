@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -371,6 +372,21 @@ func (m *GoModHandler) ObjectsToPublish(ctx gitmod.PublishContext) (gitmod.Publi
 	m.SetRootDir(ctx.RepoDir)
 	if m.HasOtherReplaces(ctx.ModulePaths...) {
 		return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
+	}
+	root, _ := filepath.Abs(ctx.RepoDir)
+	for _, sub := range findSubModuleDirs(ctx.RepoDir) {
+		h := NewGoModHandler()
+		h.SetRootDir(sub)
+		entries, _ := h.GetReplacePaths()
+		for _, e := range entries {
+			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
+				continue // tests/go.mod: "=> .." is the repo's own module
+			}
+			if slices.Contains(ctx.ModulePaths, e.ModulePath) {
+				continue // the module being bumped: its replace is dropped by the cascade
+			}
+			return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
+		}
 	}
 	return gitmod.ActionNone, ""
 }

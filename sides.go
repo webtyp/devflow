@@ -34,16 +34,21 @@ const (
 	sideFrontendImportsBack = "%s: frontend code imports %s; backend code never reaches the browser"
 	sideImportsBuildAssets  = "%s: imports %s, build-time code; only a buildassets/ folder or a library that imports webtyp.com/buildassets may import it"
 	sideWasmTag             = "%s: //go:build %s; a wasm tag belongs only on a Web Worker's main.go: browser code goes to frontend/, server code to backend/, and what differs by platform is passed in by the main (BUILD_DESTINATIONS D34)"
+	sideBrowserTag          = "%s: //go:build %s; the browser tag no longer exists and no tool passes it (BUILD_DESTINATIONS D24): drop it, and a test that needs syscall/js moves to a frontend/ folder"
+	browserTag              = "browser"
 )
 
-// SidesReport lists what breaks the three places of a repo, one verbatim line per problem, sorted.
+// SidesReport lists what breaks the three places of a repo, one verbatim line per problem, sorted. HasBrowserTag is
+// set when one of them is a file tagged browser, which fails gotest at once.
 type SidesReport struct {
-	Problems []string
+	Problems      []string
+	HasBrowserTag bool
 }
 
 // CheckSides reads every non-test Go file of the module at rootDir (nested modules, tests/, testdata/ and folders
 // starting with _ or . are skipped) and reports the root importing frontend/ or backend/, frontend/ importing a
-// backend package, and a build constraint naming wasm anywhere but a Web Worker's main.go.
+// backend package, and a build constraint naming wasm anywhere but a Web Worker's main.go. A file tagged browser is
+// reported wherever it is, tests included.
 //
 //	r, err := devflow.CheckSides("."); for _, p := range r.Problems { fmt.Println(p) }
 func CheckSides(rootDir string) (SidesReport, error) {
@@ -76,6 +81,10 @@ func CheckSides(rootDir string) (SidesReport, error) {
 		if err != nil {
 			return nil // vet reports syntax errors
 		}
+		if c := buildConstraint(f.Comments, f.Package); namesTag(c, browserTag) {
+			report.Problems = append(report.Problems, fmt.Sprintf(sideBrowserTag, rel, c))
+			report.HasBrowserTag = true
+		}
 		side := sideOf(filepath.ToSlash(filepath.Dir(rel)))
 		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) {
 			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmTag, rel, c))
@@ -94,8 +103,40 @@ func CheckSides(rootDir string) (SidesReport, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		err = reportBrowserTaggedTests(rootDir, fset, &report)
+	}
 	sort.Strings(report.Problems)
 	return report, err
+}
+
+// reportBrowserTaggedTests adds the test files tagged browser (the walk above skips tests): tests/ and every _test.go.
+func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *SidesReport) error {
+	return filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != rootDir && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "vendor" || name == "testdata" || name == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, parser.PackageClauseOnly|parser.ParseComments)
+		if err != nil {
+			return nil
+		}
+		if c := buildConstraint(f.Comments, f.Package); namesTag(c, browserTag) {
+			rel, _ := filepath.Rel(rootDir, path)
+			report.Problems = append(report.Problems, fmt.Sprintf(sideBrowserTag, filepath.ToSlash(rel), c))
+			report.HasBrowserTag = true
+		}
+		return nil
+	})
 }
 
 // markedBuildAssetsDirs: the directories whose package imports webtyp.com/buildassets in a non-test file — a whole
@@ -187,9 +228,12 @@ func isWorkerMain(rel string) bool {
 	return filepath.Base(dir) == workerFolder || filepath.Base(filepath.Dir(dir)) == workersFolder
 }
 
-func namesWasm(expr string) bool {
+func namesWasm(expr string) bool { return namesTag(expr, "wasm") }
+
+// namesTag: the build expression mentions tag, negated or not.
+func namesTag(expr, tag string) bool {
 	for _, tok := range strings.FieldsFunc(expr, func(r rune) bool { return strings.ContainsRune(" !&|()", r) }) {
-		if tok == "wasm" {
+		if tok == tag {
 			return true
 		}
 	}

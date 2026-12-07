@@ -620,9 +620,22 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	}()
 
 	// 4. Check if already up-to-date AND no replace to remove
+	// A nested module (tests/go.mod, stories/go.mod) may carry the same local replace as the root: it is dropped
+	// with it, and that module is moved to the new version too.
+	var subMods []*GoModHandler
+	for _, sub := range findSubModuleDirs(depDir) {
+		h := NewGoModHandler()
+		h.SetRootDir(sub)
+		subMods = append(subMods, h)
+	}
 	anyChange := false
 	for _, bump := range bumps {
 		canRemove := gomod.RemoveReplace(bump.ModulePath)
+		for _, h := range subMods {
+			if h.RemoveReplace(bump.ModulePath) {
+				canRemove = true
+			}
+		}
 		currentVer, err := g.GetCurrentVersion(depDir, bump.ModulePath)
 		if err == nil {
 			if gitmod.CompareVersions(currentVer, bump.NewVersion) < 0 || canRemove {
@@ -644,6 +657,20 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	if gomod.Modified {
 		if err := gomod.Save(); err != nil {
 			return g.reportFail(depName, fmt.Errorf("failed to save go.mod: %w", err))
+		}
+	}
+	for _, h := range subMods {
+		if !h.Modified {
+			continue
+		}
+		if err := h.Save(); err != nil {
+			return g.reportFail(depName, fmt.Errorf("failed to save %s/go.mod: %w", filepath.Base(h.rootDir), err))
+		}
+		for _, bump := range bumps {
+			target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
+			if _, err := command.RunWithRetry(h.rootDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
+				return g.reportFail(depName, fmt.Errorf("go get in %s failed after retries: %w", filepath.Base(h.rootDir), err))
+			}
 		}
 	}
 

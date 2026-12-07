@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"strings"
 )
 
 const (
@@ -15,24 +14,17 @@ const (
 	workerPassLabel  = "worker"
 )
 
-func buildTagsArg(runAll bool, extraTag string) string {
-	var tags []string
+func buildTagsArg(runAll bool) string {
 	if runAll {
-		tags = append(tags, "integration")
-	}
-	if extraTag != "" {
-		tags = append(tags, extraTag)
-	}
-	if len(tags) > 0 {
-		return "-tags=" + strings.Join(tags, ",")
+		return "-tags=integration"
 	}
 	return ""
 }
 
-func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int, extraArgs []string) (output string, failed bool) {
+func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int) (output string, failed bool) {
 	// A submodule with no browser-buildable tests (a stories/ module, all !wasm because it drives Chrome) has nothing
 	// to run here: skipped, never "no packages to test" counted as a failure.
-	pkgs, listed := g.listWasmTestPackages(dir, runAll, browserTag)
+	pkgs, listed := g.listWasmTestPackages(dir, runAll)
 	if listed && len(pkgs) == 0 && dir != g.rootDir {
 		return "", false
 	}
@@ -40,10 +32,9 @@ func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int, extraArgs 
 		pkgs = []string{"./..."}
 	}
 	args := []string{"test", "-exec", g.wasmExecArg(), "-count=1"}
-	if tags := buildTagsArg(runAll, browserTag); tags != "" {
+	if tags := buildTagsArg(runAll); tags != "" {
 		args = append(args, tags)
 	}
-	args = append(args, extraArgs...)
 	args = append(args, pkgs...)
 
 	ctx, cancel := context.WithTimeout(context.Background(), g.wasmTimeout(timeoutSec))
@@ -71,13 +62,8 @@ func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int, extraArgs 
 	return out.String(), failed
 }
 
-func (g *Go) vetWebMain(pkgDir, tag string) (output string, failed bool) {
-	var args []string
-	if tag == "" {
-		args = []string{"vet", "./" + pkgDir}
-	} else {
-		args = []string{"vet", "-tags=" + tag, "./" + pkgDir}
-	}
+func (g *Go) vetWebMain(pkgDir string) (output string, failed bool) {
+	args := []string{"vet", "./" + pkgDir}
 
 	cmd := GoTestCmdFn(context.Background(), g.rootDir, "go", args...)
 	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")

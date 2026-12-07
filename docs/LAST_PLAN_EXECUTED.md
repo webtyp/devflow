@@ -1,466 +1,425 @@
 ---
-PLAN: "feat(gotest): style step — staticcheck SA, S and QF checks fail the suite"
-EXECUTOR: jules
+PLAN: "fix(gopush): local replaces in nested modules (tests/go.mod, stories/go.mod) are reconciled like the root go.mod"
+EXECUTOR: antigravity
 REVIEWER: none
 ---
 
 > Read AGENTS.md at the repo root before any change.
-> **Finish by yourself:** when the delivery check passes, commit, push and open the pull request. Never ask whether to
-> proceed or finalize — nobody answers, and a session that waits ends without your work. Commit after every stage; never
-> run `git reset`, `git restore`, `git checkout -- <file>` or `git stash` on your own work. Stuck for 30 minutes: open the
-> PR anyway and list what fails.
+> **Finish by yourself:** when the delivery check passes, you are done. Never ask whether to proceed.
 
-# Plan — `style` step in `gotest`
+# gopush leaves local replaces in nested `go.mod` files
 
-## 1. Problem
+## The defect (seen 2026-12-07)
 
-The editor (gopls) reports staticcheck findings such as `QF1003` ("could use tagged switch on x"). `gotest` only runs
-`go vet`, so these findings never fail the suite and get overlooked.
+`webtyp/rpc`, `webtyp/auth` and `webtyp/dbsync` were tagged with `tests/go.mod` still containing
+`replace webtyp.com/router => ../../router` and `replace webtyp.com/crud => ../../crud`. Those tags build only on
+this machine. gopush reads replaces only from the **root** `go.mod`, in three places:
 
-The `staticcheck` CLI cannot be the answer: it does not know the `QF*` checks (`staticcheck -checks=QF1003 ./...`
-prints nothing, `-list-checks` has no `QF`). The analyzers do exist as Go packages in `honnef.co/go/tools`.
+| Site | What it does today | Hole |
+|---|---|---|
+| `reconcileOwnReplaces` (`go_replaces.go`) | before a tag, pins every replaced module that is published, refuses the tag if one is not | reads only `<root>/go.mod` |
+| `UpdateDependentModule` step 4 (`go_handler.go`) | the cascade drops the dependent's replace of the module just published | calls `RemoveReplace` only on the root `go.mod` |
+| `GoModHandler.ObjectsToPublish` (`go_mod.go`) | a dependent with a replace of another module goes deps-only (no tag) | `HasOtherReplaces` looks only at the root `go.mod` |
 
-## 2. Ecosystem search
+A nested module is every direct subfolder with its own `go.mod`: `findSubModuleDirs(root)` in `gotest.go` (already
+used by the cascade to snapshot and tidy them). A replace that points **inside the repo** (`tests/go.mod`:
+`replace webtyp.com/rpc => ..`) is the repo's own module and always stays, as `TestOwnReplaces_SelfReferenceIsKept`
+already rules for the root.
 
-Searched `webtyp/*` and `veltylabs/*` for `unitchecker`, `multichecker`, `staticcheck`, `honnef`: nothing. The only
-related code is `vetWebMain` / the `go vet` call in `gotest.go`, which stay unchanged. Decision: **new**, inside
-`devflow`, because `gotest` is the command that defines "done" for the whole ecosystem.
-
-## 3. Design gate
-
-1. **Prior art.** `golangci-lint` (external binary, per-repo config — rejected); `staticcheck` CLI (misses `QF`);
-   `go vet -vettool=<binary>` (the protocol Go itself uses for external analyzers — chosen).
-2. **Names.** Step label in the `gotest` output: `style`. Exported symbol: one function,
-   `devflow.MaybeRunStyleTool()`. Nothing else is exported.
-3. **Complexity ledger.** +1 exported function, +1 env var (unexported constant), +2 module dependencies.
-   No flag, no config file, no per-repo opt-out.
-4. **Where it belongs.** `devflow`, next to the `vet` step. `gotest` is installed as one binary
-   (`go install webtyp.com/devflow/cmd/gotest@latest`), so the analyzers run **inside that same binary**: `gotest`
-   launches `go vet -vettool=<its own path>` with the env var set, and the binary, seeing the variable, behaves as a vet
-   tool instead of the CLI. No second binary to install.
-5. **What it deletes.** Nothing public. It deletes dead code the new check finds in devflow itself (stage 5) and the
-   duplicated "no packages" string checks (stage 4).
-
-## 4. Tools
+## Tools
 
 ```bash
 go install webtyp.com/devflow/cmd/gotest@latest
+export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
-Pin the new dependencies (resolved and verified before writing this plan):
+## Design gate
 
-```bash
-go get honnef.co/go/tools@v0.7.0 golang.org/x/tools@v0.52.0
-go mod tidy
+1. **Prior art:** Go workspaces (`go.work`, https://go.dev/ref/mod#workspaces) keep local overrides out of `go.mod`
+   entirely; `goreleaser` refuses a dirty tree; `gorelease` (golang.org/x/exp/cmd/gorelease) reports a `replace` as
+   incompatible with publishing. All agree a published `go.mod` carries no local path. gopush already applies that
+   to the root; this extends it to every module of the repo.
+2. **Names:** no exported symbol changes. Messages name the file: `github.com/x/lib in tests/go.mod (uncommitted work)`.
+3. **Ledger:** concepts +0, files the developer touches −1 (no hand clean-up of `tests/go.mod`), ways to do it +0.
+4. **Where:** `devflow`, the only owner of gopush.
+5. **Deletes:** the manual step «remove the replace from tests/go.mod by hand».
+
+## Stage 1 — red tests (commit them first)
+
+Two test files, verified red against the current code and green after Stage 2.
+
+1. Append to `tests/own_replaces_test.go` (reuses `ownReplacesWorkspace`, `goCommandsMocked`, `testChdir`,
+   `newGoHandlerWithMockBackup` already in the package):
+
+```go
+// withTestModule gives app a tests/ module (as webtyp repos keep heavy test dependencies apart, skill
+// isomorphic-libraries) that replaces its parent with "=> .." and lib with a local path. It returns the tests dir.
+func withTestModule(t *testing.T, app string) string {
+	t.Helper()
+	tests := filepath.Join(app, "tests")
+	os.MkdirAll(tests, 0o755)
+	os.WriteFile(filepath.Join(tests, "go.mod"), []byte("module github.com/test/app/tests\n\ngo 1.20\n\n"+
+		"require (\n\tgithub.com/test/app v0.0.0-00010101000000-000000000000\n\tgithub.com/test/lib v0.0.0-00010101000000-000000000000\n)\n\n"+
+		"replace github.com/test/app => ..\n\nreplace github.com/test/lib => ../../lib\n"), 0o644)
+	os.WriteFile(filepath.Join(tests, "x_test.go"), []byte("package tests\n"), 0o644)
+	return tests
+}
+
+func TestOwnReplaces_TestModuleReplaceIsPinned(t *testing.T) {
+	app, _ := ownReplacesWorkspace(t)
+	tests := withTestModule(t, app)
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+
+	if _, err := g.Push("fix", "v0.0.1", true, true, true, true, false, false, ""); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
+	if strings.Contains(string(mod), "replace github.com/test/lib") {
+		t.Errorf("tests/go.mod must not keep the replace of a published module:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "github.com/test/lib v1.2.3") {
+		t.Errorf("tests/go.mod must require lib at its published tag v1.2.3:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "replace github.com/test/app => ..") {
+		t.Errorf("the replace of the repo's own module must stay:\n%s", mod)
+	}
+}
+
+func TestOwnReplaces_TestModuleUnpublishedRefusesToTag(t *testing.T) {
+	app, lib := ownReplacesWorkspace(t)
+	tests := withTestModule(t, app)
+	// only tests/go.mod replaces lib: the root requires it at a real tag
+	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module github.com/test/app\n\ngo 1.20\n"), 0o644)
+	os.WriteFile(filepath.Join(lib, "wip.go"), []byte("package lib\n"), 0o644)
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+
+	_, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, "")
+	if err == nil || !strings.Contains(err.Error(), "github.com/test/lib") || !strings.Contains(err.Error(), "tests/go.mod") {
+		t.Fatalf("a replace in tests/go.mod of a module with unpublished work must refuse to tag, naming the module and the file; got %v", err)
+	}
+	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
+	if !strings.Contains(string(mod), "replace github.com/test/lib => ../../lib") {
+		t.Error("a refused publish must leave tests/go.mod untouched")
+	}
+}
 ```
 
-## 5. APIs used
-
-| symbol | exact signature | tag | file |
-|---|---|---|---|
-| `unitchecker.Main` | `func Main(analyzers ...*analysis.Analyzer)` — never returns (calls `os.Exit`) | `golang.org/x/tools@v0.52.0` | `go/analysis/unitchecker/unitchecker.go` |
-| `quickfix.Analyzers` | `var Analyzers []*lint.Analyzer` (each has field `Analyzer *analysis.Analyzer`) | `honnef.co/go/tools@v0.7.0` | `quickfix/analysis.go` |
-| `simple.Analyzers` | `var Analyzers []*lint.Analyzer` | `honnef.co/go/tools@v0.7.0` | `simple/analysis.go` |
-| `staticcheck.Analyzers` | `var Analyzers []*lint.Analyzer` | `honnef.co/go/tools@v0.7.0` | `staticcheck/analysis.go` |
-| `GoTestCmdFn` | `var GoTestCmdFn = testCommand` — `func(ctx context.Context, dir, name string, args ...string) *exec.Cmd` | this repo | `gotest.go:23` |
-| `(*Go).SetConsoleOutput` | `func (g *Go) SetConsoleOutput(fn func(string))` | this repo | `go_handler.go` |
-
-`lint.Analyzer` is `honnef.co/go/tools/analysis/lint`. If a signature in the published tag differs from this table,
-stop and name the symbol in the PR; never adapt it by guessing.
-
-Proof that this wiring works (verified manually before writing the plan): a `main` calling
-`unitchecker.Main(...)` with these three lists, run as `go vet -vettool=./that ./...`, prints
-`b.go:12:2: could use tagged switch on s` and exits 1.
-
-## 6. Behaviour (worked examples)
-
-Families blocked (the owner chose them): `SA*` (probable bugs), `S*` (simplifications), `QF*` (editor quick fixes).
-`ST*` (naming/comment style) is **not** included.
-
-| source in the repo under test | `style` result | output line |
-|---|---|---|
-| `if s == A {…} else if s == B {…} else if s == C {…}` on one value | `style ❌` | `could use tagged switch on s` (QF1003) |
-| `if ok { return true }; return false` | `style ❌` | `should use 'return ok' instead of …` (S1008) |
-| `return a == a` | `style ❌` | `identical expressions on the left and right side of the '==' operator` (SA4000) |
-| clean code | `style ✅` | — |
-| a module whose packages are all excluded by build constraints | `style ✅` | — (same tolerance as `vet`) |
-
-A failure sets `testStatus = "Failed"` and prints the tool output through `g.consoleOutput`. `gotest` with custom
-args (fast path) skips `style`, exactly like `vet`.
-
-## 7. Stages
-
-### Stage 1 — dependencies
-
-Run the two commands of «Tools». Commit `go.mod` / `go.sum`. Nothing else.
-
-### Stage 2 — diagram first
-
-Create `docs/diagrams/GOTEST_STYLE.md` in the three-part template of **documentation** (context header, `flowchart TD`,
-numbered walkthrough):
-
-```mermaid
-flowchart TD
-    A[gotest full suite] --> B[go vet ./...]
-    A --> C[go vet -vettool=self ./... with GOTEST_STYLE_VETTOOL=1]
-    C --> D{binary sees the env var?}
-    D -->|yes| E[unitchecker.Main: SA + S + QF analyzers]
-    E --> F{findings?}
-    F -->|no| G[style ✅]
-    F -->|yes| H[print findings, style ❌, suite Failed]
-    C --> I{no packages to vet?}
-    I -->|yes| G
-```
-
-### Stage 3 — red tests
-
-File `tests/style_test.go` (package `devflow_test`). First edit `tests/main_test.go`: the first line of `TestMain` becomes
-`devflow.MaybeRunStyleTool()` (the test binary is the vet tool in these tests), and add the import
-`"webtyp.com/devflow"`.
+2. New file `tests/nested_replaces_test.go`:
 
 ```go
 package devflow_test
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-
-	gitmod "webtyp.com/git"
+	"time"
 
 	"webtyp.com/command"
 	"webtyp.com/devflow"
+	gitmod "webtyp.com/git"
 )
 
-// runStyle writes src as main.go of a temp module and runs the full suite with the
-// toolchain mocked except for the `go vet -vettool=...` call, which runs for real.
-// It returns the summary line and everything printed to the console.
-func runStyle(t *testing.T, src string) (summary, console string) {
+// A repo keeps heavy test dependencies in tests/go.mod (skill isomorphic-libraries). A local replace written there
+// while a change spans repos must be dropped by the cascade exactly like the one in the root go.mod, or the next
+// publish carries it (2026-12-07: rpc, auth and dbsync tagged a tests/go.mod with replaces of router and crud).
+
+// nestedReplacesDependent builds a dependent repo whose root requires mylib and whose tests/go.mod replaces both its
+// own module (=> .., legitimate) and mylib (=> ../../mylib, a cross-repo local replace). extraTestsReplace is
+// appended to tests/go.mod. The tree has uncommitted work (notes.txt), so the cascade commits deps-only and creates
+// no tag: the test is about go.mod, not tagging. It returns the dependent dir and a pointer to the go commands run, each as "dir: args".
+func nestedReplacesDependent(t *testing.T, extraTestsReplace string) (depDir string, goCalls *[]string) {
 	t.Helper()
-	dir, cleanup := testCreateGoModule("example.com/styletest")
-	defer cleanup()
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0644); err != nil {
-		t.Fatal(err)
-	}
+	tmp := t.TempDir()
+	depDir = filepath.Join(tmp, "myapp")
+	tests := filepath.Join(depDir, "tests")
+	os.MkdirAll(tests, 0o755)
+	os.WriteFile(filepath.Join(depDir, "go.mod"), []byte("module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0\n"), 0o644)
+	os.WriteFile(filepath.Join(tests, "go.mod"), []byte("module github.com/test/myapp/tests\n\ngo 1.20\n\n"+
+		"require (\n\tgithub.com/test/myapp v0.0.0\n\tgithub.com/test/mylib v0.0.0\n)\n\n"+
+		"replace github.com/test/myapp => ..\n\nreplace github.com/test/mylib => ../../mylib\n"+extraTestsReplace), 0o644)
 
-	git, _ := gitmod.NewGit()
-	g, _ := devflow.NewGo(git)
-	g.SetRootDir(dir)
-	var out strings.Builder
-	g.SetConsoleOutput(func(s string) { out.WriteString(s + "\n") })
-
-	origCmd, origExec := devflow.GoTestCmdFn, command.Exec
-	t.Cleanup(func() { devflow.GoTestCmdFn, command.Exec = origCmd, origExec })
-	devflow.GoTestCmdFn = func(ctx context.Context, d, name string, args ...string) *exec.Cmd {
-		if len(args) > 0 && args[0] == "vet" && hasArgWithPrefix(args, "-vettool=") {
-			c := exec.CommandContext(ctx, name, args...)
-			c.Dir = d
-			return c
-		}
-		return exec.Command("true")
-	}
+	var mu sync.Mutex
+	calls := []string{}
+	orig := command.Exec
+	t.Cleanup(func() { command.Exec = orig })
 	command.Exec = func(name string, args ...string) *exec.Cmd {
-		if name == "go" {
+		joined := strings.Join(args, " ")
+		switch name {
+		case "git":
+			switch {
+			case joined == "rev-parse --show-toplevel":
+				return exec.Command("echo", depDir)
+			case strings.HasPrefix(joined, "status --porcelain"):
+				return exec.Command("echo", " M notes.txt")
+			case strings.HasPrefix(joined, "diff"):
+				return exec.Command("false")
+			}
 			return exec.Command("true")
+		case "go":
+			if joined == "version" {
+				return exec.Command("echo", "go version go1.20 linux/amd64")
+			}
+			if strings.HasPrefix(joined, "list -m -f") {
+				return exec.Command("echo", "v0.0.0") // GetCurrentVersion
+			}
+			cmd := exec.Command("true")
+			mu.Lock()
+			calls = append(calls, "go "+joined)
+			mu.Unlock()
+			return cmd
+		case "gotest":
+			return exec.Command("echo", "tests ok")
 		}
-		return origExec(name, args...)
+		return orig(name, args...)
 	}
-
-	summary, _ = g.Test(devflow.TestOptions{NoCache: true})
-	return summary, out.String()
+	return depDir, &calls
 }
 
-func TestStyle_TaggedSwitchFails(t *testing.T) {
-	src := `package main
+func TestNestedReplaces_CascadeDropsReplaceInTestModule(t *testing.T) {
+	depDir, _ := nestedReplacesDependent(t, "")
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+	g.SetConsoleOutput(func(string) {})
+	g.SetRetryConfig(time.Millisecond, 1)
 
-type St string
-
-const (
-	A St = "a"
-	B St = "b"
-	C St = "c"
-)
-
-func H(s St) int {
-	if s == A {
-		return 1
-	} else if s == B {
-		return 2
-	} else if s == C {
-		return 3
+	if _, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "feat: test"); err != nil {
+		t.Fatalf("UpdateDependentModule: %v", err)
 	}
-	return 0
-}
-
-func main() {}
-`
-	summary, console := runStyle(t, src)
-	if !strings.Contains(summary, "style ❌") {
-		t.Fatalf("summary %q lacks style ❌", summary)
+	mod, _ := os.ReadFile(filepath.Join(depDir, "tests", "go.mod"))
+	if strings.Contains(string(mod), "replace github.com/test/mylib") {
+		t.Errorf("the cascade must drop the replace of the published module from tests/go.mod:\n%s", mod)
 	}
-	if !strings.Contains(console, "could use tagged switch on s") {
-		t.Fatalf("console %q lacks the QF1003 message", console)
+	if !strings.Contains(string(mod), "replace github.com/test/myapp => ..") {
+		t.Errorf("the replace of the dependent's own module must stay:\n%s", mod)
 	}
 }
 
-func TestStyle_SimplifyFails(t *testing.T) {
-	src := "package main\n\nfunc B(ok bool) bool {\n\tif ok {\n\t\treturn true\n\t}\n\treturn false\n}\n\nfunc main() {}\n"
-	summary, console := runStyle(t, src)
-	if !strings.Contains(summary, "style ❌") || !strings.Contains(console, "should use 'return ok'") {
-		t.Fatalf("summary %q console %q", summary, console)
-	}
-}
+func TestNestedReplaces_OtherReplaceInTestModuleGoesDepsOnly(t *testing.T) {
+	depDir, _ := nestedReplacesDependent(t, "\nreplace github.com/test/other => ../../other\n")
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+	g.SetConsoleOutput(func(string) {})
+	g.SetRetryConfig(time.Millisecond, 1)
 
-func TestStyle_BugFails(t *testing.T) {
-	src := "package main\n\nfunc A(a int) bool { return a == a }\n\nfunc main() {}\n"
-	summary, console := runStyle(t, src)
-	if !strings.Contains(summary, "style ❌") || !strings.Contains(console, "identical expressions") {
-		t.Fatalf("summary %q console %q", summary, console)
-	}
-}
-
-func TestStyle_CleanPasses(t *testing.T) {
-	summary, _ := runStyle(t, "package main\n\nfunc main() {}\n")
-	if !strings.Contains(summary, "style ✅") {
-		t.Fatalf("summary %q lacks style ✅", summary)
-	}
-}
-
-func TestStyle_NoPackagesPasses(t *testing.T) {
-	src := "//go:build never\n\npackage main\n\nfunc main() {}\n"
-	summary, _ := runStyle(t, src)
-	if !strings.Contains(summary, "style ✅") {
-		t.Fatalf("summary %q lacks style ✅", summary)
-	}
-}
-```
-
-If `hasArgWithPrefix` is not visible, it is defined in `tests/gotest_options_test.go` (same package) — reuse it.
-
-Create `docs/TESTS.md` row only if the file exists in the repo (it does not today: skip). The tests must **fail** at the end of
-this stage (`MaybeRunStyleTool` does not exist yet → compile error is the red state). Commit.
-
-### Stage 4 — implementation
-
-**New file `style.go`** (package `devflow`):
-
-```go
-package devflow
-
-import (
-	"os"
-
-	"golang.org/x/tools/go/analysis"
-	"golang.org/x/tools/go/analysis/unitchecker"
-	"honnef.co/go/tools/analysis/lint"
-	"honnef.co/go/tools/quickfix"
-	"honnef.co/go/tools/simple"
-	"honnef.co/go/tools/staticcheck"
-)
-
-// styleToolEnv, when set, makes the gotest binary behave as a `go vet -vettool`
-// running the style analyzers instead of the CLI.
-const styleToolEnv = "GOTEST_STYLE_VETTOOL"
-
-// styleFlagPrefix is the argument that points `go vet` to the tool binary.
-const styleFlagPrefix = "-vettool="
-
-// MaybeRunStyleTool turns the process into the style vet tool when styleToolEnv is
-// set; otherwise it returns at once. Call it first thing in main (and in TestMain).
-// Example: func main() { devflow.MaybeRunStyleTool(); … }
-func MaybeRunStyleTool() {
-	if os.Getenv(styleToolEnv) == "" {
-		return
-	}
-	unitchecker.Main(styleAnalyzers()...)
-}
-
-// styleAnalyzers lists SA (bugs), S (simplifications) and QF (quick fixes).
-// ST (naming and comment style) is deliberately absent.
-func styleAnalyzers() []*analysis.Analyzer {
-	var all []*analysis.Analyzer
-	for _, group := range [][]*lint.Analyzer{quickfix.Analyzers, simple.Analyzers, staticcheck.Analyzers} {
-		for _, l := range group {
-			all = append(all, l.Analyzer)
-		}
-	}
-	return all
-}
-```
-
-**New file `style_run.go`** (package `devflow`):
-
-```go
-package devflow
-
-import (
-	"context"
-	"fmt"
-	"os"
-	"strings"
-)
-
-// noPackagesToVet reports whether go's output only says the module has nothing to analyse
-// (WASM-only modules). Shared by the vet and style steps.
-func noPackagesToVet(output string) bool {
-	return strings.Contains(output, "matched no packages") ||
-		strings.Contains(output, "no packages to vet") ||
-		strings.Contains(output, "build constraints exclude all Go files")
-}
-
-// runStyle runs the style analyzers over the module through `go vet -vettool=<this binary>`.
-// It returns the tool output and whether the step failed.
-func (g *Go) runStyle(runAll bool) (output string, failed bool, err error) {
-	self, err := os.Executable()
+	outcome, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "feat: test")
 	if err != nil {
-		return "", true, fmt.Errorf("style: cannot locate the gotest binary: %w", err)
+		t.Fatalf("UpdateDependentModule: %v", err)
 	}
-	args := []string{"vet", styleFlagPrefix + self}
-	if runAll {
-		args = append(args, "-tags=integration")
+	if outcome.Status != devflow.CascadeStatusDepsOnly || !strings.Contains(outcome.Reason, gitmod.ObjectionOtherReplaces) {
+		t.Errorf("a replace of another module in tests/go.mod must make the dependent deps-only (%s), got %+v", gitmod.ObjectionOtherReplaces, outcome)
 	}
-	args = append(args, "./...")
-
-	cmd := GoTestCmdFn(context.Background(), g.rootDir, "go", args...)
-	cmd.Env = append(os.Environ(), styleToolEnv+"=1")
-	var out strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if runErr := cmd.Run(); runErr != nil {
-		if noPackagesToVet(out.String()) {
-			return out.String(), false, nil
-		}
-		return out.String(), true, nil
+	mod, _ := os.ReadFile(filepath.Join(depDir, "tests", "go.mod"))
+	if !strings.Contains(string(mod), "replace github.com/test/other => ../../other") {
+		t.Errorf("a replace of a module that was not published stays until that module is:\n%s", mod)
 	}
-	return out.String(), false, nil
 }
 ```
 
-(The `err` return exists only for the `os.Executable` failure; the caller prints it and counts the step as failed.)
+Run `go test ./tests -run 'TestNestedReplaces|TestOwnReplaces_TestModule'`: all four must FAIL now.
 
-**Edit `gotest.go`** — three changes:
+## Stage 2 — the fix (three sites)
 
-1. Replace the string checks at `gotest.go:131-133` (`strings.Contains(vetOutput, "matched no packages") || …`) with
-   `if noPackagesToVet(vetOutput) {` — one definition, no duplicate.
-2. Phase 1 becomes three goroutines (`wg1.Add(3)`); the third runs the style step and stores
-   `styleOutput, styleFailed, styleErr`:
+Apply exactly this diff (verified: the four tests pass and the full `gotest` is green). `go_mod.go` gains the
+import `"slices"`.
 
-```go
-	var styleOutput string
-	var styleFailed bool
-	var styleErr error
-	// … inside the goroutines block:
-	go func() {
-		defer wg1.Done()
-		styleOutput, styleFailed, styleErr = g.runStyle(runAll)
-	}()
+```diff
+--- go_handler.go
++++ go_handler.go
+@@ -620,9 +620,22 @@
+ 	}()
+ 
+ 	// 4. Check if already up-to-date AND no replace to remove
++	// A nested module (tests/go.mod, stories/go.mod) may carry the same local replace as the root: it is dropped
++	// with it, and that module is moved to the new version too.
++	var subMods []*GoModHandler
++	for _, sub := range findSubModuleDirs(depDir) {
++		h := NewGoModHandler()
++		h.SetRootDir(sub)
++		subMods = append(subMods, h)
++	}
+ 	anyChange := false
+ 	for _, bump := range bumps {
+ 		canRemove := gomod.RemoveReplace(bump.ModulePath)
++		for _, h := range subMods {
++			if h.RemoveReplace(bump.ModulePath) {
++				canRemove = true
++			}
++		}
+ 		currentVer, err := g.GetCurrentVersion(depDir, bump.ModulePath)
+ 		if err == nil {
+ 			if gitmod.CompareVersions(currentVer, bump.NewVersion) < 0 || canRemove {
+@@ -646,6 +659,20 @@
+ 			return g.reportFail(depName, fmt.Errorf("failed to save go.mod: %w", err))
+ 		}
+ 	}
++	for _, h := range subMods {
++		if !h.Modified {
++			continue
++		}
++		if err := h.Save(); err != nil {
++			return g.reportFail(depName, fmt.Errorf("failed to save %s/go.mod: %w", filepath.Base(h.rootDir), err))
++		}
++		for _, bump := range bumps {
++			target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
++			if _, err := command.RunWithRetry(h.rootDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
++				return g.reportFail(depName, fmt.Errorf("go get in %s failed after retries: %w", filepath.Base(h.rootDir), err))
++			}
++		}
++	}
+ 
+ 	for _, bump := range bumps {
+ 		target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
+--- go_mod.go
++++ go_mod.go
+@@ -6,6 +6,7 @@
+ 	"os"
+ 	"os/exec"
+ 	"path/filepath"
++	"slices"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -372,6 +373,21 @@
+ 	if m.HasOtherReplaces(ctx.ModulePaths...) {
+ 		return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
+ 	}
++	root, _ := filepath.Abs(ctx.RepoDir)
++	for _, sub := range findSubModuleDirs(ctx.RepoDir) {
++		h := NewGoModHandler()
++		h.SetRootDir(sub)
++		entries, _ := h.GetReplacePaths()
++		for _, e := range entries {
++			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
++				continue // tests/go.mod: "=> .." is the repo's own module
++			}
++			if slices.Contains(ctx.ModulePaths, e.ModulePath) {
++				continue // the module being bumped: its replace is dropped by the cascade
++			}
++			return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
++		}
++	}
+ 	return gitmod.ActionNone, ""
+ }
+ 
+--- go_replaces.go
++++ go_replaces.go
+@@ -25,30 +25,33 @@
+ //   - it is not published: the publish is refused naming it, unless KeepReplaces says to go ahead;
+ //   - a replace to this module's own directory ("=> ./", a subpackage's go.mod) is not another module's: it stays.
+ func (g *Go) reconcileOwnReplaces() error {
+-	gomod := &GoModHandler{}
+-	gomod.SetRootDir(g.rootDir)
+-	entries, err := gomod.GetReplacePaths()
+-	if err != nil {
+-		return fmt.Errorf("go.mod replaces could not be read: %w", err)
+-	}
+ 	root, err := filepath.Abs(g.rootDir)
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+-	type pin struct{ module, tag string }
++	type pin struct{ dir, file, module, tag string }
+ 	var pins []pin
+ 	var unpublished []string
+-	for _, e := range entries {
+-		if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
+-			continue
++	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
++		file, _ := filepath.Rel(root, filepath.Join(dir, "go.mod"))
++		gomod := &GoModHandler{}
++		gomod.SetRootDir(dir)
++		entries, err := gomod.GetReplacePaths()
++		if err != nil {
++			return fmt.Errorf("%s replaces could not be read: %w", file, err)
+ 		}
+-		tag, why := publishedTag(e.LocalPath)
+-		if why != "" {
+-			unpublished = append(unpublished, e.ModulePath+" ("+why+")")
+-			continue
++		for _, e := range entries {
++			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
++				continue // the repo's own module (tests/go.mod: "=> ..") is not another module
++			}
++			tag, why := publishedTag(e.LocalPath)
++			if why != "" {
++				unpublished = append(unpublished, e.ModulePath+" in "+file+" ("+why+")")
++				continue
++			}
++			pins = append(pins, pin{dir, file, e.ModulePath, tag})
+ 		}
+-		pins = append(pins, pin{e.ModulePath, tag})
+ 	}
+ 
+ 	if len(unpublished) > 0 && !g.keepReplaces {
+@@ -56,19 +59,24 @@
+ 			strings.Join(unpublished, ", "))
+ 	}
+ 
++	tidy := map[string]bool{}
+ 	for _, p := range pins {
+-		if _, err := command.RunInDir(g.rootDir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
+-			return fmt.Errorf("go.mod could not pin %s at %s: %w", p.module, p.tag, err)
++		if _, err := command.RunInDir(p.dir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
++			return fmt.Errorf("%s could not pin %s at %s: %w", p.file, p.module, p.tag, err)
+ 		}
+-		g.log("go.mod:", p.module, "required at", p.tag, "(local replace dropped)")
++		g.log(p.file+":", p.module, "required at", p.tag, "(local replace dropped)")
++		tidy[p.dir] = true
+ 	}
+-	if len(pins) > 0 {
++	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
++		if !tidy[dir] {
++			continue
++		}
+ 		// GOPROXY=direct: a tag created minutes ago is not in the module proxy yet.
+ 		cmd := command.Exec("go", "mod", "tidy")
+-		cmd.Dir = g.rootDir
++		cmd.Dir = dir
+ 		cmd.Env = append(os.Environ(), "GOPROXY=direct", "GOFLAGS=-mod=mod")
+ 		if out, err := cmd.CombinedOutput(); err != nil {
+-			return fmt.Errorf("go mod tidy failed after pinning replaced modules: %w\n%s", err, out)
++			return fmt.Errorf("go mod tidy failed in %s after pinning replaced modules: %w\n%s", dir, err, out)
+ 		}
+ 	}
+ 	return nil
 ```
 
-3. Right after the `vet` result block (after the closing brace of `if vetErr != nil { … } else { … }`), add:
+## Stage 3 — docs
 
-```go
-	// Style: staticcheck SA, S and QF checks (see style.go).
-	if styleErr != nil {
-		styleFailed = true
-		styleOutput = styleErr.Error()
-	}
-	addMsg(!styleFailed, "style")
-	if styleFailed {
-		testStatus = "Failed"
-		g.consoleOutput(styleOutput)
-	}
-```
+- `docs/GOPUSH.md` line 17 (`--keep-replaces`): «reconciles this module's own `go.mod`» → «reconciles this module's
+  own `go.mod` and every nested module's (`tests/go.mod`, `stories/go.mod`); a replace pointing inside the repo
+  (`=> ..`) is the repo's own module and stays».
+- `docs/GOPUSH.md` line 37 (Guard check): after «If it has local `replace`s for OTHER modules» add «(in the root
+  `go.mod` or in a nested one)»; line 39: «Removes replace directive for published module» → «Removes the replace of
+  the published module from the root `go.mod` and every nested `go.mod`, and `go get`s it there».
+- If `docs/TESTS.md` exists, add one row per new test (format of the **testing** skill).
+- Skill `~/Dev/Project/webtyp/devskills/skills/codejob/SKILL.md`, bullet «The module being published carries no local
+  replaces either»: after «Before it creates a tag, `gopush` reconciles its own `go.mod`» add «and every nested
+  `go.mod` (`tests/`, `stories/`)». Then run the skill sync described in the **devskills** skill.
 
-   `testStatus` is assigned `"Failed"` at its declaration and later set `"Passing"` only by the test results; check
-   how the existing code decides `testStatus` after the stdlib tests run and make sure a style failure is **not
-   overwritten back to `"Passing"`**: if the existing code assigns `testStatus = "Passing"` unconditionally, change that
-   assignment to run only when `!styleFailed`. Cover this with the existing `TestStyle_*Fails` tests: they assert
-   the summary, and the function must return a non-nil error (the final `if testStatus == "Failed" || …` already
-   does that).
+## Delivery check
 
-**Edit `cmd/gotest/main.go`**: first statement of `main()` becomes `devflow.MaybeRunStyleTool()` (before `usage` and
-`ParseCLIArgs`). No other change to the file.
+- `gotest` in `webtyp/devflow` green (a failure or a test that could not run = failed delivery).
+- `grep -n "findSubModuleDirs" go_replaces.go go_mod.go go_handler.go` → one hit in each file at least.
+- `goinstall` (installs the new `gopush`), then in `webtyp/rpc`: `grep -n '=> \.\./\.\.' tests/go.mod` → empty.
 
-Run `gotest`: the five `TestStyle_*` tests pass. Other tests keep passing because their mocked `go` returns success
-for the style call too. The repo itself will now fail `style` until stage 5 — that is expected; commit anyway.
+## Out of scope (note for the owner)
 
-### Stage 5 — fix every finding in devflow
+A nested module can keep an old *indirect* version that no longer compiles with a newer dependency (2026-12-07:
+`clinical_encounter/stories` and `service_catalog/stories` held `devbrowser` v0.6.32 after `mcp` removed `Tool.Args`).
+The same day `appointment_booking`, `business_calendar`, `room_layout` and `staff_manager` had `stories/go.mod` with `mcp` v0.3.37 and `crud` v0.0.27, which no longer compile with `router` v0.5.18, and 7 nested `go.mod` (`layout/tests`, `svg/tests`, 5 `stories`) carried replaces committed long ago (cleaned by hand). That is a different hole: the cascade does not reach a nested module that holds the dependency only as `// indirect`. It gets its own plan.
 
-`gotest` now rejects devflow's own code. Findings at the time of writing (line numbers shift as you edit — re-run
-`go vet -vettool=<gotest binary with GOTEST_STYLE_VETTOOL=1>` through `gotest` and clear everything it prints):
+## Stages
 
-```
-cascade.go:287:3: could use tagged switch on e.Status
-codejob.go:139:2: could use tagged switch on status
-frontmatter.go:184..217 (12 lines): Use fmt.Fprintf(...) instead of WriteString(fmt.Sprintf(...))
-gotest.go:1023:3: Use fmt.Fprintf(...) instead of WriteString(fmt.Sprintf(...))
-badges.go:265:21: calling regexp.MatchString in a loop has poor performance, consider using regexp.Compile
-cli.go:100:2: empty branch
-go_mod.go:265:3: empty branch
-gotest.go:462:2: empty branch
-cmd/gopush/main.go:38:3: could use tagged switch on arg
-tests/codejob_ci_test.go:150:3: could use tagged switch on full
-tests/codejob_state_test.go:117:3: could use tagged switch on full
-tests/codejob_state_test.go:161:3: could use tagged switch on full
-tests/dotenv_test.go:75:2: this value of val is never used
-```
-
-How to fix each kind (never suppress with `//lint:ignore` or `nolint`):
-
-| Finding | Fix |
-|---|---|
-| tagged switch | convert the `if/else if` chain into `switch x { case …: … }`, same behaviour, same order |
-| `WriteString(fmt.Sprintf(` | `fmt.Fprintf(&b, "…", args)` on the same builder |
-| `regexp.MatchString` in a loop | package-level `var xRe = regexp.MustCompile(pattern)` declared once (the pattern as a named constant), used in the loop |
-| `empty branch` | `gotest.go:462` is the `if checkFileExists("LICENSE") { // naive check }` block next to `licenseType := "MIT"`: delete the whole `if`. For `cli.go:100` and `go_mod.go:265`, read the branch: delete it, or invert the condition so the useful code is the branch body |
-| `value of val is never used` | use the value in the test's assertion, or drop the assignment |
-
-After the fixes, `grep -rn "lint:ignore\|nolint" --include=*.go .` must print nothing.
-
-### Stage 6 — documentation
-
-Only these edits (do **not** restructure the README):
-
-- `docs/GOTEST.md`: in «What it does → Without arguments», add after `1. Runs go vet ./...` the step
-  `2. Runs the style analyzers (staticcheck SA, S and QF checks) through go vet -vettool; findings fail the suite`
-  and renumber the following steps (the file has a typo `23.` — make it a normal numbered list). Add a short section
-  «Style checks» stating: families blocked (`SA`, `S`, `QF`), `ST` not included, no configuration, why the `staticcheck`
-  CLI is not used (it lacks `QF`), and that the fast path (`gotest -run …`) skips it. In the example output line
-  add `style ✅` after `vet ✅`. Link `docs/diagrams/GOTEST_STYLE.md`.
-- `README.md`: where `gotest` is described as running vet, add «and style checks». Keep the file ≤ 150 lines.
-- `docs/diagrams/GOTEST_STYLE.md` already exists (stage 2): make sure its walkthrough numbers match the final code.
-
-## 8. Anti-footguns
-
-- This repo is backend tooling that does **not** compile to WASM: stdlib (`os`, `os/exec`, `strings`) is legitimate, do not
-  replace it with `webtyp.com/*` browser packages.
-- Do **not** add a `staticcheck.conf`, a flag, an env var to disable the step, or an `ST*` analyzer.
-- Do **not** call the `staticcheck` binary: it is not installed in CI.
-- Do not edit generated files.
-- `unitchecker.Main` calls `os.Exit`: never call it from anywhere except `MaybeRunStyleTool`, and never with the env var unset.
-
-## 9. Delivery check
-
-Environment: `GOPRIVATE=webtyp.com/*,github.com/veltylabs/*`, `GOFLAGS=-mod=mod`.
-
-1. `gotest` prints `style ✅` and the whole suite passes. **A PR that does not compile, or whose tests could not run, is
-   a failed delivery.**
-2. `grep -rn "lint:ignore\|nolint" --include=*.go .` → empty.
-3. `grep -rn '"matched no packages"' --include=*.go .` → exactly one match (inside `noPackagesToVet`).
-4. `git diff --stat main` lists only: `go.mod`, `go.sum`, `style.go`, `style_run.go`, `gotest.go`, `cmd/gotest/main.go`,
-   `tests/main_test.go`, `tests/style_test.go`, `docs/GOTEST.md`, `docs/diagrams/GOTEST_STYLE.md`, `README.md`, and the
-   files named in stage 5.
-
-## 10. Stages table
-
-| # | Stage | Files |
+| # | Files | Done when |
 |---|---|---|
-| 1 | dependencies | `go.mod`, `go.sum` |
-| 2 | diagram | `docs/diagrams/GOTEST_STYLE.md` |
-| 3 | red tests | `tests/style_test.go`, `tests/main_test.go` |
-| 4 | implementation | `style.go`, `style_run.go`, `gotest.go`, `cmd/gotest/main.go` |
-| 5 | fix devflow findings | files listed in stage 5 |
-| 6 | documentation | `docs/GOTEST.md`, `README.md`, `docs/diagrams/GOTEST_STYLE.md` |
+| 1 | `tests/own_replaces_test.go`, `tests/nested_replaces_test.go` | the 4 tests fail |
+| 2 | `go_replaces.go`, `go_handler.go`, `go_mod.go` | the 4 tests pass, `gotest` green |
+| 3 | `docs/GOPUSH.md`, `docs/TESTS.md` (if present), devskills `codejob` | text as above |

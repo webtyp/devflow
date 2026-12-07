@@ -25,30 +25,33 @@ func (g *Go) SetKeepReplaces(keep bool) { g.keepReplaces = keep }
 //   - it is not published: the publish is refused naming it, unless KeepReplaces says to go ahead;
 //   - a replace to this module's own directory ("=> ./", a subpackage's go.mod) is not another module's: it stays.
 func (g *Go) reconcileOwnReplaces() error {
-	gomod := &GoModHandler{}
-	gomod.SetRootDir(g.rootDir)
-	entries, err := gomod.GetReplacePaths()
-	if err != nil {
-		return fmt.Errorf("go.mod replaces could not be read: %w", err)
-	}
 	root, err := filepath.Abs(g.rootDir)
 	if err != nil {
 		return err
 	}
 
-	type pin struct{ module, tag string }
+	type pin struct{ dir, file, module, tag string }
 	var pins []pin
 	var unpublished []string
-	for _, e := range entries {
-		if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
-			continue
+	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
+		file, _ := filepath.Rel(root, filepath.Join(dir, "go.mod"))
+		gomod := &GoModHandler{}
+		gomod.SetRootDir(dir)
+		entries, err := gomod.GetReplacePaths()
+		if err != nil {
+			return fmt.Errorf("%s replaces could not be read: %w", file, err)
 		}
-		tag, why := publishedTag(e.LocalPath)
-		if why != "" {
-			unpublished = append(unpublished, e.ModulePath+" ("+why+")")
-			continue
+		for _, e := range entries {
+			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
+				continue // the repo's own module (tests/go.mod: "=> ..") is not another module
+			}
+			tag, why := publishedTag(e.LocalPath)
+			if why != "" {
+				unpublished = append(unpublished, e.ModulePath+" in "+file+" ("+why+")")
+				continue
+			}
+			pins = append(pins, pin{dir, file, e.ModulePath, tag})
 		}
-		pins = append(pins, pin{e.ModulePath, tag})
 	}
 
 	if len(unpublished) > 0 && !g.keepReplaces {
@@ -56,19 +59,24 @@ func (g *Go) reconcileOwnReplaces() error {
 			strings.Join(unpublished, ", "))
 	}
 
+	tidy := map[string]bool{}
 	for _, p := range pins {
-		if _, err := command.RunInDir(g.rootDir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
-			return fmt.Errorf("go.mod could not pin %s at %s: %w", p.module, p.tag, err)
+		if _, err := command.RunInDir(p.dir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
+			return fmt.Errorf("%s could not pin %s at %s: %w", p.file, p.module, p.tag, err)
 		}
-		g.log("go.mod:", p.module, "required at", p.tag, "(local replace dropped)")
+		g.log(p.file+":", p.module, "required at", p.tag, "(local replace dropped)")
+		tidy[p.dir] = true
 	}
-	if len(pins) > 0 {
+	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
+		if !tidy[dir] {
+			continue
+		}
 		// GOPROXY=direct: a tag created minutes ago is not in the module proxy yet.
 		cmd := command.Exec("go", "mod", "tidy")
-		cmd.Dir = g.rootDir
+		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "GOPROXY=direct", "GOFLAGS=-mod=mod")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("go mod tidy failed after pinning replaced modules: %w\n%s", err, out)
+			return fmt.Errorf("go mod tidy failed in %s after pinning replaced modules: %w\n%s", dir, err, out)
 		}
 	}
 	return nil

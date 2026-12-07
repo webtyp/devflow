@@ -150,7 +150,7 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		if !enableWasmTests && len(frontendPkgs) > 0 {
 			// Only frontend/ asks for the browser: the browser pass runs frontend/ alone (D26, each folder on its
 			// platform); the shared root and tests/ already ran natively and may read the disk.
-			pkgs, _ := g.listWasmTestPackages(g.rootDir, runAll, "")
+			pkgs, _ := g.listWasmTestPackages(g.rootDir, runAll)
 			for _, p := range pkgs {
 				if hasElement(p, frontendFolder) {
 					rootWasmPkgs = append(rootWasmPkgs, p)
@@ -435,7 +435,7 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	// Worker pass: web/edge/main.go is the Cloudflare Worker main.
 	// No test runs it, so vet it for js/wasm: that compiles the Worker and all it imports.
 	if checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(edgeMainDir), mainFile)) {
-		out, failed := g.vetWebMain(edgeMainDir, "")
+		out, failed := g.vetWebMain(edgeMainDir)
 		addMsg(!failed, workerPassLabel)
 		if failed {
 			testStatus = "Failed"
@@ -443,24 +443,23 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
-	// Browser pass: the browser main exists, or some file is tagged `browser`.
-	// Their tests run in headless Chrome with -tags browser; the browser main is vetted too.
+	// Browser pass: the browser main exists. The tests run in headless Chrome; the browser main is vetted too.
 	browserMainExists := checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(browserMainDir), mainFile))
-	if hasTaggedFiles(g.rootDir, browserTag) || browserMainExists {
+	if browserMainExists {
 		failed := false
 		if err := g.installWasmBrowserTest(); err != nil {
 			failed = true
 			g.consoleOutput("browser tests: wasmbrowsertest setup failed: " + err.Error())
 		}
-		if !failed && browserMainExists {
-			if out, f := g.vetWebMain(browserMainDir, browserTag); f {
+		if !failed {
+			if out, f := g.vetWebMain(browserMainDir); f {
 				failed = true
 				g.consoleOutput(out)
 			}
 		}
 		if !failed {
 			for _, dir := range append([]string{g.rootDir}, findSubModuleDirs(g.rootDir)...) {
-				if out, f := g.runBrowserTests(dir, runAll, timeoutSec, nil); f {
+				if out, f := g.runBrowserTests(dir, runAll, timeoutSec); f {
 					failed = true
 					g.consoleOutput(out)
 				}
@@ -495,9 +494,10 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
-	// The three places of the repo (BUILD_DESTINATIONS D28): a warning until the ecosystem's list is empty (D29).
+	// The three places of the repo (BUILD_DESTINATIONS D28): a warning until the ecosystem's list is empty (D29); a
+	// browser tag (D24) already fails.
 	if sides, err := CheckSides(g.rootDir); err == nil && len(sides.Problems) > 0 {
-		if sidesAreErrors {
+		if sidesAreErrors || sides.HasBrowserTag {
 			addMsg(false, sidesLabel)
 			testStatus = "Failed"
 		} else {
@@ -840,20 +840,6 @@ func (g *Go) runCustomTests(customArgs []string, moduleName string, timeoutSec i
 		}
 	}
 
-	if hasTaggedFiles(g.rootDir, browserTag) {
-		failed := false
-		for _, dir := range append([]string{g.rootDir}, findSubModuleDirs(g.rootDir)...) {
-			if out, f := g.runBrowserTests(dir, runAll, timeoutSec, wasmArgs); f {
-				failed = true
-				g.consoleOutput(out)
-			}
-		}
-		addMsg(!failed, browserPassLabel)
-		if failed {
-			testStatus = "Failed"
-		}
-	}
-
 	// Report consolidated coverage if available (and not 0)
 	if coveragePercent != "0" {
 		msgs = append(msgs, "coverage: "+coveragePercent+"%")
@@ -1139,7 +1125,7 @@ func (g *Go) runWasmIn(dir, coverPkg string, only []string, runAll bool, timeout
 	if len(only) > 0 {
 		testArgs = append(testArgs, only...)
 	} else {
-		testArgs = append(testArgs, g.wasmTestPackages(dir, runAll, "")...)
+		testArgs = append(testArgs, g.wasmTestPackages(dir, runAll)...)
 	}
 
 	wasmCtx, wasmCancel := context.WithTimeout(context.Background(), g.wasmTimeout(timeoutSec))
@@ -1233,19 +1219,19 @@ func (g *Go) wasmEnabledIn(dir string, runAll bool) bool {
 //
 // Falls back to "./..." if go list gives nothing, so the caller still sees a real error
 // instead of an empty, silently-passing run.
-func (g *Go) wasmTestPackages(dir string, runAll bool, extraTag string) []string {
-	pkgs, _ := g.listWasmTestPackages(dir, runAll, extraTag)
+func (g *Go) wasmTestPackages(dir string, runAll bool) []string {
+	pkgs, _ := g.listWasmTestPackages(dir, runAll)
 	if len(pkgs) == 0 {
 		return []string{"./..."}
 	}
 	return pkgs
 }
 
-// listWasmTestPackages lists the packages of dir that have tests and build for wasm with extraTag. listed is false
+// listWasmTestPackages lists the packages of dir that have tests and build for wasm. listed is false
 // when go list itself failed (a broken module): the caller then lets go test report the real error.
-func (g *Go) listWasmTestPackages(dir string, runAll bool, extraTag string) (pkgs []string, listed bool) {
+func (g *Go) listWasmTestPackages(dir string, runAll bool) (pkgs []string, listed bool) {
 	args := []string{"list", "-e", "-f", `{{.ImportPath}} {{len .GoFiles}} {{len .TestGoFiles}} {{len .XTestGoFiles}} {{join .IgnoredGoFiles ","}}`}
-	if tags := buildTagsArg(runAll, extraTag); tags != "" {
+	if tags := buildTagsArg(runAll); tags != "" {
 		args = append(args, tags)
 	}
 	args = append(args, "./...")

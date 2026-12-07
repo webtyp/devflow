@@ -1,0 +1,13 @@
+{
+  "languages": ["es", "zh", "hi", "ar", "pt", "fr", "de", "ru"],
+  "keys": {
+    "Create Project": ["Crear proyecto", "创建项目", "प्रोजेक्ट बनाएँ", "إنشاء مشروع", "Criar projeto", "Créer le projet", "Projekt erstellen", "Создать проект"],
+    "Description": ["Descripción", "描述", "विवरण", "الوصف", "Descrição", "Description du projet", "Beschreibung", "Описание"],
+    "License": ["Licencia", "许可证", "लाइसेंस", "الترخيص", "Licença", "Licence", "Lizenz", "Лицензия"],
+    "Project Location": ["Ubicación del proyecto", "项目位置", "प्रोजेक्ट का स्थान", "موقع المشروع", "Local do projeto", "Emplacement du projet", "Projektort", "Расположение проекта"],
+    "Project Name": ["Nombre del proyecto", "项目名称", "प्रोजेक्ट का नाम", "اسم المشروع", "Nome do projeto", "Nom du projet", "Projektname", "Название проекта"],
+    "Project Owner": ["Dueño del proyecto", "项目所有者", "प्रोजेक्ट का स्वामी", "مالك المشروع", "Dono do projeto", "Propriétaire du projet", "Projektinhaber", "Владелец проекта"],
+    "Visibility (public/private)": ["Visibilidad (pública/privada)", "可见性（公开/私有）", "दृश्यता (सार्वजनिक/निजी)", "الظهور (عام/خاص)", "Visibilidade (pública/privada)", "Visibilité (publique/privée)", "Sichtbarkeit (öffentlich/privat)", "Видимость (публичный/частный)"],
+    "run": ["ejecutar", "运行", "चलाएँ", "تشغيل", "executar", "exécuter", "ausführen", "запустить"]
+  }
+}

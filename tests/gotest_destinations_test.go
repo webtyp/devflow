@@ -25,7 +25,16 @@ func hasArgs(want ...string) func([]string) bool {
 }
 
 func TestBrowserAndWorkerPasses(t *testing.T) {
-	// D1
+	noBrowserTag := func(a []string) bool {
+		for _, s := range a {
+			if s == "-tags=browser" || s == "-tags=integration,browser" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// D1: the browser tag no longer exists (BUILD_DESTINATIONS D24); no command passes it, even when a file names it.
 	t.Run("D1: view.go with browser tag", func(t *testing.T) {
 		dir, cleanup := testCreateGoModule("testd1")
 		defer cleanup()
@@ -33,32 +42,8 @@ func TestBrowserAndWorkerPasses(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "view.go"), []byte("//go:build browser\n\npackage main\n"), 0644)
 
 		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
-		if !check(hasArgs("test", "-tags=browser")) {
-			t.Error("D1: missing expected args for test -tags=browser")
-		}
-	})
-
-	// D2
-	t.Run("D2: no file with browser tag", func(t *testing.T) {
-		dir, cleanup := testCreateGoModule("testd2")
-		defer cleanup()
-
-		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
-		if check(hasArgs("-tags=browser")) {
-			t.Error("D2: found unexpected -tags=browser")
-		}
-	})
-
-	// D3
-	t.Run("D3: srv.go with !browser tag", func(t *testing.T) {
-		dir, cleanup := testCreateGoModule("testd3")
-		defer cleanup()
-
-		os.WriteFile(filepath.Join(dir, "srv.go"), []byte("//go:build !browser\n\npackage main\n"), 0644)
-
-		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
-		if check(hasArgs("-tags=browser")) {
-			t.Error("D3: found unexpected -tags=browser")
+		if check(noBrowserTag) {
+			t.Error("D1: found unexpected -tags=browser")
 		}
 	})
 
@@ -81,7 +66,7 @@ func TestBrowserAndWorkerPasses(t *testing.T) {
 		}
 	})
 
-	// D5
+	// D5: the browser main is vetted and the tests run in headless Chrome, with no tag.
 	t.Run("D5: web/browser/main.go (no tag)", func(t *testing.T) {
 		dir, cleanup := testCreateGoModule("testd5")
 		defer cleanup()
@@ -90,11 +75,14 @@ func TestBrowserAndWorkerPasses(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "web", "browser", "main.go"), []byte("package main\n"), 0644)
 
 		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
-		if !check(hasArgs("vet", "-tags=browser", "./web/browser")) {
-			t.Error("D5: missing expected args for vet -tags=browser ./web/browser")
+		if !check(hasArgs("vet", "./web/browser")) {
+			t.Error("D5: missing expected args for vet ./web/browser")
 		}
-		if !check(hasArgs("test", "-tags=browser")) {
-			t.Error("D5: missing expected args for test -tags=browser")
+		if !check(hasArgs("test", "-exec")) {
+			t.Error("D5: missing the browser go test run")
+		}
+		if check(noBrowserTag) {
+			t.Error("D5: found unexpected -tags=browser")
 		}
 	})
 
@@ -111,40 +99,14 @@ func TestBrowserAndWorkerPasses(t *testing.T) {
 		}
 	})
 
-	// D7
-	t.Run("D7: D1 setup with RunAll", func(t *testing.T) {
-		dir, cleanup := testCreateGoModule("testd7")
-		defer cleanup()
-
-		os.WriteFile(filepath.Join(dir, "view.go"), []byte("//go:build browser\n\npackage main\n"), 0644)
-
-		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true, RunAll: true})
-		if !check(hasArgs("-tags=integration,browser")) {
-			t.Error("D7: missing expected args for -tags=integration,browser")
-		}
-	})
-
-	// D8
-	t.Run("D8: D1 setup with run TestX", func(t *testing.T) {
-		dir, cleanup := testCreateGoModule("testd8")
-		defer cleanup()
-
-		os.WriteFile(filepath.Join(dir, "view.go"), []byte("//go:build browser\n\npackage main\n"), 0644)
-
-		check := captureGoTest(t, dir, devflow.TestOptions{Args: []string{"-run", "TestX"}})
-		if !check(hasArgs("-tags=browser", "-run", "TestX")) {
-			t.Error("D8: missing expected args for -tags=browser -run TestX")
-		}
-	})
-
 	// D9
 	t.Run("D9: legacy web/edge.go and web/browser.go only", func(t *testing.T) {
 		dir, cleanup := testCreateGoModule("testd9")
 		defer cleanup()
 
 		os.MkdirAll(filepath.Join(dir, "web"), 0755)
-		os.WriteFile(filepath.Join(dir, "web", "edge.go"), []byte("//go:build wasm && !browser\n\npackage main\n"), 0644)
-		os.WriteFile(filepath.Join(dir, "web", "browser.go"), []byte("//go:build browser\n\npackage main\n"), 0644)
+		os.WriteFile(filepath.Join(dir, "web", "edge.go"), []byte("//go:build wasm\n\npackage main\n"), 0644)
+		os.WriteFile(filepath.Join(dir, "web", "browser.go"), []byte("package main\n"), 0644)
 
 		check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
 		if check(func(a []string) bool {
@@ -165,7 +127,8 @@ func TestBrowserAndWorkerPasses(t *testing.T) {
 func TestBrowserPass_SkipsSubmoduleWithoutBrowserTests(t *testing.T) {
 	dir, cleanup := testCreateGoModule("testbrowserstories")
 	defer cleanup()
-	os.WriteFile(filepath.Join(dir, "view.go"), []byte("//go:build browser\n\npackage main\n"), 0644)
+	os.MkdirAll(filepath.Join(dir, "web", "browser"), 0755)
+	os.WriteFile(filepath.Join(dir, "web", "browser", "main.go"), []byte("package main\n"), 0644)
 	stories := filepath.Join(dir, "stories")
 	os.MkdirAll(stories, 0755)
 	os.WriteFile(filepath.Join(stories, "go.mod"), []byte("module testbrowserstories/stories\n\ngo 1.20\n"), 0644)
@@ -174,7 +137,7 @@ func TestBrowserPass_SkipsSubmoduleWithoutBrowserTests(t *testing.T) {
 	var browserRuns int
 	check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
 	check(func(a []string) bool {
-		if len(a) > 0 && a[0] == "test" && hasArgs("-tags=browser")(a) {
+		if len(a) > 0 && a[0] == "test" && hasArgs("-exec")(a) {
 			browserRuns++
 		}
 		return false

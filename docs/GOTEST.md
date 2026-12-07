@@ -123,7 +123,9 @@ The `staticcheck` CLI is not used because it does not report `QF` checks. Instea
 | **dev tests** | Any `.go` file has `//go:build dev` | `go test -tags dev ./...` | `dev tests ✅/❌` |
 | **wasm** | Any test only builds with `wasm` | `GOOS=js GOARCH=wasm go test -exec wasmbrowsertest ./...` | `wasm ✅/❌` |
 | **worker** | `web/edge/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/edge` | `worker ✅/❌` |
-| **browser** | `web/browser/main.go` exists **or** any `.go` file has `//go:build browser` | `GOOS=js GOARCH=wasm go vet -tags browser ./web/browser` and `go test -exec wasmbrowsertest -tags browser ./...` | `browser ✅/❌` |
+| **browser** | `web/browser/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/browser` and `go test -exec wasmbrowsertest ./...` | `browser ✅/❌` |
+
+The `browser` tag no longer exists (BUILD_DESTINATIONS D24): a file that names it, a test included, fails the `sides` step at once; a test that needs `syscall/js` lives in a `frontend/` folder.
 
 6. Detects slowest test (if > 2.0s)
 7. Detects WASM released function calls

@@ -75,3 +75,23 @@ func TestSides_ReportsEachBrokenRule(t *testing.T) {
 		t.Fatalf("err %v\ngot  %q\nwant %q", err, report.Problems, want)
 	}
 }
+
+// The browser tag no longer exists (BUILD_DESTINATIONS D24): a file that names it, a test included, fails gotest.
+func TestSides_BrowserTagFails(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":           "package lib\n",
+		"view.go":          "//go:build browser\n\npackage lib\n",
+		"tests/ui_test.go": "//go:build !browser\n\npackage tests\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	const why = "; the browser tag no longer exists and no tool passes it (BUILD_DESTINATIONS D24): drop it, and a test that needs syscall/js moves to a frontend/ folder"
+	want := []string{
+		"tests/ui_test.go: //go:build !browser" + why,
+		"view.go: //go:build browser" + why,
+	}
+	if err != nil || !report.HasBrowserTag || !reflect.DeepEqual(report.Problems, want) {
+		t.Fatalf("err %v, browser tag %v\ngot  %q\nwant %q", err, report.HasBrowserTag, report.Problems, want)
+	}
+}

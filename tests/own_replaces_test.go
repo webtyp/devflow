@@ -160,3 +160,58 @@ func TestOwnReplaces_SelfReferenceIsKept(t *testing.T) {
 		t.Errorf("a self-referencing replace must survive:\n%s", mod)
 	}
 }
+
+// withTestModule gives app a tests/ module (as webtyp repos keep heavy test dependencies apart, skill
+// isomorphic-libraries) that replaces its parent with "=> .." and lib with a local path. It returns the tests dir.
+func withTestModule(t *testing.T, app string) string {
+	t.Helper()
+	tests := filepath.Join(app, "tests")
+	os.MkdirAll(tests, 0o755)
+	os.WriteFile(filepath.Join(tests, "go.mod"), []byte("module github.com/test/app/tests\n\ngo 1.20\n\n"+
+		"require (\n\tgithub.com/test/app v0.0.0-00010101000000-000000000000\n\tgithub.com/test/lib v0.0.0-00010101000000-000000000000\n)\n\n"+
+		"replace github.com/test/app => ..\n\nreplace github.com/test/lib => ../../lib\n"), 0o644)
+	os.WriteFile(filepath.Join(tests, "x_test.go"), []byte("package tests\n"), 0o644)
+	return tests
+}
+
+func TestOwnReplaces_TestModuleReplaceIsPinned(t *testing.T) {
+	app, _ := ownReplacesWorkspace(t)
+	tests := withTestModule(t, app)
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+
+	if _, err := g.Push("fix", "v0.0.1", true, true, true, true, false, false, ""); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
+	if strings.Contains(string(mod), "replace github.com/test/lib") {
+		t.Errorf("tests/go.mod must not keep the replace of a published module:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "github.com/test/lib v1.2.3") {
+		t.Errorf("tests/go.mod must require lib at its published tag v1.2.3:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "replace github.com/test/app => ..") {
+		t.Errorf("the replace of the repo's own module must stay:\n%s", mod)
+	}
+}
+
+func TestOwnReplaces_TestModuleUnpublishedRefusesToTag(t *testing.T) {
+	app, lib := ownReplacesWorkspace(t)
+	tests := withTestModule(t, app)
+	// only tests/go.mod replaces lib: the root requires it at a real tag
+	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module github.com/test/app\n\ngo 1.20\n"), 0o644)
+	os.WriteFile(filepath.Join(lib, "wip.go"), []byte("package lib\n"), 0o644)
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+
+	_, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, "")
+	if err == nil || !strings.Contains(err.Error(), "github.com/test/lib") || !strings.Contains(err.Error(), "tests/go.mod") {
+		t.Fatalf("a replace in tests/go.mod of a module with unpublished work must refuse to tag, naming the module and the file; got %v", err)
+	}
+	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
+	if !strings.Contains(string(mod), "replace github.com/test/lib => ../../lib") {
+		t.Error("a refused publish must leave tests/go.mod untouched")
+	}
+}
