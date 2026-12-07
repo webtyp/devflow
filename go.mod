@@ -15,7 +15,7 @@ require (
 	webtyp.com/keyring v0.2.10
 	webtyp.com/lang v0.1.24
 	webtyp.com/markdown v0.0.3
-	webtyp.com/mcp v0.3.40
+	webtyp.com/mcp v0.3.45
 	webtyp.com/model v0.2.30
 	webtyp.com/modfind v0.0.11
 	webtyp.com/wizard v0.0.30
@@ -31,7 +31,8 @@ require (
 	webtyp.com/calendar v0.1.0 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/escape v0.1.0 // indirect
-	webtyp.com/fetch v0.1.30 // indirect
+	webtyp.com/fetch v0.1.34 // indirect
+	webtyp.com/files v0.0.4 // indirect
 	webtyp.com/fmt v1.0.4 // indirect
 	webtyp.com/json v0.5.40 // indirect
 	webtyp.com/router v0.5.17 // indirect
