@@ -60,7 +60,9 @@ func CheckTestsIndex(rootDir string) (TestsIndexReport, error) {
 			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "vendor" || name == "testdata" || name == "node_modules" {
 				return filepath.SkipDir
 			}
-			if checkFileExists(filepath.Join(path, "go.mod")) {
+			// A nested module is another repo's code, except the root tests/ folder: its own go.mod only keeps heavy
+			// test dependencies out of the library (isomorphic-libraries), and its tests are still this repo's.
+			if checkFileExists(filepath.Join(path, "go.mod")) && rel != "tests" {
 				return filepath.SkipDir
 			}
 		}

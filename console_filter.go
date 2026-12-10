@@ -240,9 +240,10 @@ func (cf *ConsoleFilter) removePassingTestLogs(passLine string) {
 
 func (cf *ConsoleFilter) Flush() {
 	// Process any remaining partial line
-	if cf.incompleteLine != "" {
-		cf.addLine(cf.incompleteLine)
+	// Cleared before addLine: a boundary line («ok\t», «FAIL\t», «panic:») flushes again from addLine.
+	if last := cf.incompleteLine; last != "" {
 		cf.incompleteLine = ""
+		cf.addLine(last)
 	}
 
 	// Show data race warning once

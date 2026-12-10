@@ -181,3 +181,24 @@ func TestR(t *testing.T) {}
 		t.Errorf("expected 0 problems, got %v", len(report.Problems))
 	}
 }
+
+// tests/ with its own go.mod (heavy test dependencies kept out of the library) is still the repo's tests: its rows count.
+func TestTestsIndex_TestsFolderWithItsOwnModuleIsIndexed(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "tests"), 0755)
+	os.WriteFile(filepath.Join(dir, "tests", "go.mod"), []byte("module example.com/x/tests\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "tests", "a_test.go"), []byte(`package x_test
+import "testing"
+func TestA(t *testing.T) {}
+`), 0644)
+	os.MkdirAll(filepath.Join(dir, "docs"), 0755)
+	os.WriteFile(filepath.Join(dir, "docs", "TESTS.md"), []byte(`[TestA](../tests/a_test.go)`), 0644)
+
+	report, err := devflow.CheckTestsIndex(dir)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if len(report.Problems) != 0 {
+		t.Errorf("TestA in tests/ (own go.mod) is listed: want 0 problems, got %v", report.Problems)
+	}
+}

@@ -16,7 +16,7 @@ require (
 	webtyp.com/lang v0.1.25
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.45
-	webtyp.com/model v0.2.32
+	webtyp.com/model v0.2.34
 	webtyp.com/modfind v0.0.11
 	webtyp.com/wizard v0.0.30
 )
@@ -35,8 +35,10 @@ require (
 	webtyp.com/files v0.0.4 // indirect
 	webtyp.com/fmt v1.0.4 // indirect
 	webtyp.com/json v0.5.40 // indirect
-	webtyp.com/router v0.5.22 // indirect
+	webtyp.com/router v0.5.23 // indirect
 	webtyp.com/time v0.6.8 // indirect
-	webtyp.com/unixid v0.3.1 // indirect
+	webtyp.com/unixid v0.3.6 // indirect
 	webtyp.com/webauthn v0.1.16 // indirect
 )
+
+replace webtyp.com/git => ../git

@@ -120,7 +120,7 @@ The `staticcheck` CLI is not used because it does not report `QF` checks. Instea
 
 | Pass | Triggers when | Command | Label |
 |---|---|---|---|
-| **dev tests** | Any `.go` file has `//go:build dev` | `go test -tags dev ./...` | `dev tests ✅/❌` |
+| **dev tests** | Any `.go` file has `//go:build dev` | `go test -tags dev <the native packages>` (never `frontend/`: the browser pass checks it) | `dev tests ✅/❌` |
 | **wasm** | Any test only builds with `wasm` | `GOOS=js GOARCH=wasm go test -exec wasmbrowsertest ./...` | `wasm ✅/❌` |
 | **worker** | `web/edge/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/edge` | `worker ✅/❌` |
 | **browser** | `web/browser/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/browser` and `go test -exec wasmbrowsertest ./...` | `browser ✅/❌` |

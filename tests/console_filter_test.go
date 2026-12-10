@@ -401,3 +401,18 @@ func TestConsoleFilter_ReportedIssue(t *testing.T) {
 		t.Errorf("Expected 3 lines with 'client.go:', but found %d. Output:\n%s", foundFileRefs, strings.Join(output, "\n"))
 	}
 }
+
+// A package boundary or a panic left without its newline when the output ends is still shown once, and the filter
+// returns: flushing it must not flush again forever (gotest died with a stack overflow on «ok\t…» or «FAIL\t…» last).
+func TestConsoleFilter_LastLineWithoutNewlineIsFlushedOnce(t *testing.T) {
+	for _, last := range []string{"FAIL\twebtyp.com/x", "ok\twebtyp.com/x\t0.1s", "panic: boom"} {
+		var output []string
+		cf := devflow.NewConsoleFilter(func(s string) { output = append(output, s) })
+		cf.Add("--- FAIL: TestX (0.01s)\n")
+		cf.Add(last)
+		cf.Flush()
+		if n := strings.Count(strings.Join(output, "\n"), last); n > 1 {
+			t.Errorf("%q shown %d times, want at most once", last, n)
+		}
+	}
+}

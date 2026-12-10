@@ -87,13 +87,18 @@ func fileNeedsTag(path, tagToFind string) bool {
 // runDevPass runs the stdlib tests of the root module and of every submodule
 // once more with -tags dev. It returns the combined output and whether any run
 // failed. The pass skips -race and coverage: its only job is to execute code
-// the default run cannot see.
+// the default run cannot see. Like the native passes it never builds `frontend/`.
 func (g *Go) runDevPass(timeoutFlag string) (string, bool) {
 	dirs := append([]string{g.rootDir}, findSubModuleDirs(g.rootDir)...)
 	var out bytes.Buffer
 	failed := false
 	for _, dir := range dirs {
-		cmd := GoTestCmdFn(context.Background(), dir, "go", "test", "-tags", devTag, "-count=1", timeoutFlag, "./...")
+		pkgs, _ := nativePackages(dir, false) // frontend/ only builds for js/wasm: the browser pass checks it
+		if len(pkgs) == 0 {
+			continue
+		}
+		args := append([]string{"test", "-tags", devTag, "-count=1", timeoutFlag}, pkgs...)
+		cmd := GoTestCmdFn(context.Background(), dir, "go", args...)
 		cmd.Stdout = &out
 		cmd.Stderr = &out
 		if err := cmd.Run(); err != nil {

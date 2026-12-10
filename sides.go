@@ -54,6 +54,7 @@ type SidesReport struct {
 func CheckSides(rootDir string) (SidesReport, error) {
 	var report SidesReport
 	fset := token.NewFileSet()
+	browserBase := isBrowserBaseModule(moduleNameOf(rootDir))
 	buildAssetsLibs := markedBuildAssetsDirs(rootDir, fset)
 	err := filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -86,7 +87,7 @@ func CheckSides(rootDir string) (SidesReport, error) {
 			report.HasBrowserTag = true
 		}
 		side := sideOf(filepath.ToSlash(filepath.Dir(rel)))
-		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) {
+		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) && !browserBase {
 			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmTag, rel, c))
 		}
 		buildAssetsCode := hasElement(filepath.ToSlash(filepath.Dir(rel)), buildAssetsFolder) || buildAssetsLibs[filepath.Dir(path)]
@@ -226,6 +227,10 @@ func isWorkerMain(rel string) bool {
 	}
 	dir := filepath.ToSlash(filepath.Dir(rel))
 	return filepath.Base(dir) == workerFolder || filepath.Base(filepath.Dir(dir)) == workersFolder
+}
+
+func isBrowserBaseModule(mod string) bool {
+	return mod == "webtyp.com/dom" || mod == "webtyp.com/js"
 }
 
 func namesWasm(expr string) bool { return namesTag(expr, "wasm") }

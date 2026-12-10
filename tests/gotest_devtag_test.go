@@ -3,6 +3,7 @@ package devflow_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"webtyp.com/devflow"
@@ -51,6 +52,29 @@ func TestGo_DevTaggedFilesGetADevPass(t *testing.T) {
 		any := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
 		if any(hasDevTag) {
 			t.Error("//go:build !dev is the default build, not a dev-only file: no -tags dev run")
+		}
+	})
+	t.Run("DevPassLeavesFrontendOut", func(t *testing.T) {
+		dir, cleanup := testCreateGoModule("example.com/devfront")
+		defer cleanup()
+		os.WriteFile(filepath.Join(dir, "debug_dev.go"), []byte("//go:build dev\n\npackage main\n"), 0644)
+		os.MkdirAll(filepath.Join(dir, "frontend"), 0755)
+		os.WriteFile(filepath.Join(dir, "frontend", "page.go"), []byte("package frontend\n\nimport \"syscall/js\"\n\nvar _ = js.Global\n"), 0644)
+
+		any := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
+		if !any(hasDevTag) {
+			t.Fatal("a module with //go:build dev files must still get a dev pass")
+		}
+		reachesFrontend := func(a []string) bool {
+			for _, s := range a {
+				if s == "./..." || strings.HasSuffix(s, "/frontend") {
+					return true
+				}
+			}
+			return false
+		}
+		if any(func(a []string) bool { return hasDevTag(a) && reachesFrontend(a) }) {
+			t.Error("the dev pass builds frontend/, which only builds for js/wasm")
 		}
 	})
 }
