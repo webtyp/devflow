@@ -123,7 +123,12 @@ The `staticcheck` CLI is not used because it does not report `QF` checks. Instea
 | **dev tests** | Any `.go` file has `//go:build dev` | `go test -tags dev <the native packages>` (never `frontend/`: the browser pass checks it) | `dev tests ✅/❌` |
 | **wasm** | Any test only builds with `wasm` | `GOOS=js GOARCH=wasm go test -exec wasmbrowsertest ./...` | `wasm ✅/❌` |
 | **worker** | `web/edge/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/edge` | `worker ✅/❌` |
+| **sitec** | `web/browser/main.go` or `web/edge/main.go` exists | `sitec check` | `sitec ✅/❌` |
 | **browser** | `web/browser/main.go` exists | `GOOS=js GOARCH=wasm go vet ./web/browser` and `go test -exec wasmbrowsertest ./...` | `browser ✅/❌` |
+
+The page and edge scripts are built exactly as `start_development` builds them, so a green `gotest` means the app builds.
+
+The `sides` step fails, never warns: a `wasm`/`!wasm` tag outside a Web Worker's `main.go`, or an import that crosses sides, turns `gotest` red. A module with no wasm tests skips the browser test run (`web/browser` is still vetted), it never falls back to `./...`.
 
 The `browser` tag no longer exists (BUILD_DESTINATIONS D24): a file that names it, a test included, fails the `sides` step at once; a test that needs `syscall/js` lives in a `frontend/` folder.
 

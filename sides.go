@@ -28,7 +28,7 @@ const (
 
 	// sidesAreErrors turns the sides report from a warning into a failure (D29): it flips when every repo of the
 	// ecosystem reports nothing.
-	sidesAreErrors = false
+	sidesAreErrors = true
 
 	sideRootImportsFrontend = "%s: the shared root imports %s; the root never imports a frontend/ or backend/ package"
 	sideFrontendImportsBack = "%s: frontend code imports %s; backend code never reaches the browser"

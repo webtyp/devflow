@@ -432,9 +432,12 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
+	edgeMainExists := checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(edgeMainDir), mainFile))
+	browserMainExists := checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(browserMainDir), mainFile))
+
 	// Worker pass: web/edge/main.go is the Cloudflare Worker main.
 	// No test runs it, so vet it for js/wasm: that compiles the Worker and all it imports.
-	if checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(edgeMainDir), mainFile)) {
+	if edgeMainExists {
 		out, failed := g.vetWebMain(edgeMainDir)
 		addMsg(!failed, workerPassLabel)
 		if failed {
@@ -443,8 +446,23 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
+	// Sitec pass: builds the page and edge scripts without writing, catching crossed sides.
+	if browserMainExists || edgeMainExists {
+		failed := false
+		if err := g.installSitec(); err != nil {
+			failed = true
+			g.consoleOutput("sitec check: " + err.Error())
+		} else if out, f := g.runSitecCheck(); f {
+			failed = true
+			g.consoleOutput(out)
+		}
+		addMsg(!failed, sitecPassLabel)
+		if failed {
+			testStatus = "Failed"
+		}
+	}
+
 	// Browser pass: the browser main exists. The tests run in headless Chrome; the browser main is vetted too.
-	browserMainExists := checkFileExists(filepath.Join(g.rootDir, filepath.FromSlash(browserMainDir), mainFile))
 	if browserMainExists {
 		failed := false
 		if err := g.installWasmBrowserTest(); err != nil {
@@ -1099,16 +1117,24 @@ func exactCoverageFromProfile(profilePath string) string {
 	return ""
 }
 
-func (g *Go) installWasmBrowserTest() error {
-	if _, err := command.RunInDir(g.rootDir, "which", "wasmbrowsertest"); err == nil {
+func (g *Go) ensureToolInstalled(bin, pkg string) error {
+	if _, err := command.RunInDir(g.rootDir, "which", bin); err == nil {
 		return nil
 	}
 
-	_, err := command.RunInDir(g.rootDir, "go", "install", "webtyp.com/wasmbrowsertest@latest")
+	_, err := command.RunInDir(g.rootDir, "go", "install", pkg)
 	if err != nil {
-		return fmt.Errorf("go install failed: %w", err)
+		return fmt.Errorf("%s is not installed and go install failed: %w", bin, err)
 	}
 	return nil
+}
+
+func (g *Go) installWasmBrowserTest() error {
+	return g.ensureToolInstalled("wasmbrowsertest", "webtyp.com/wasmbrowsertest@latest")
+}
+
+func (g *Go) installSitec() error {
+	return g.ensureToolInstalled(sitecCommand, sitecInstallPath)
 }
 
 type wasmRun struct {

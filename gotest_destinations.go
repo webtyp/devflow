@@ -12,6 +12,10 @@ const (
 	mainFile         = "main.go"
 	browserPassLabel = "browser"
 	workerPassLabel  = "worker"
+	sitecPassLabel   = "sitec"
+	sitecCommand     = "sitec" // the binary gotest runs; its own name, not the pass label
+	sitecCheckArg    = "check" // sitec check: builds the page and edge scripts without writing
+	sitecInstallPath = "webtyp.com/sitec/cmd/sitec@latest"
 )
 
 func buildTagsArg(runAll bool) string {
@@ -25,7 +29,7 @@ func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int) (output st
 	// A submodule with no browser-buildable tests (a stories/ module, all !wasm because it drives Chrome) has nothing
 	// to run here: skipped, never "no packages to test" counted as a failure.
 	pkgs, listed := g.listWasmTestPackages(dir, runAll)
-	if listed && len(pkgs) == 0 && dir != g.rootDir {
+	if listed && len(pkgs) == 0 {
 		return "", false
 	}
 	if len(pkgs) == 0 {
@@ -76,4 +80,10 @@ func (g *Go) vetWebMain(pkgDir string) (output string, failed bool) {
 	failed = err != nil
 
 	return out.String(), failed
+}
+
+func (g *Go) runSitecCheck() (output string, failed bool) {
+	cmd := GoTestCmdFn(context.Background(), g.rootDir, sitecCommand, sitecCheckArg)
+	out, err := cmd.CombinedOutput()
+	return string(out), err != nil
 }
