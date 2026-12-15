@@ -159,6 +159,61 @@ func TestDepsOnly_UncommittedGoModGetsTheBumpWithoutACommit(t *testing.T) {
 	}
 }
 
+func TestCascadePinsTheRequireWhenItDropsTheReplace(t *testing.T) {
+	depDir := filepath.Join(t.TempDir(), "myapp")
+	os.MkdirAll(depDir, 0o755)
+	committed := "module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0\n"
+	os.WriteFile(filepath.Join(depDir, "go.mod"), []byte(committed), 0o644)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "go.mod"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"}} {
+		if out, err := exec.Command("git", append([]string{"-C", depDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	uncommitted := "module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0-00010101000000-000000000000\n\nreplace github.com/test/mylib => ../mylib\n"
+	os.WriteFile(filepath.Join(depDir, "go.mod"), []byte(uncommitted), 0o644)
+
+	orig := command.Exec
+	t.Cleanup(func() { command.Exec = orig })
+	command.Exec = func(name string, args ...string) *exec.Cmd {
+		joined := strings.Join(args, " ")
+		switch name {
+		case "go":
+			switch {
+			case joined == "version":
+				return exec.Command("echo", "go version go1.20 linux/amd64")
+			case strings.HasPrefix(joined, "mod edit "):
+				return orig(name, args...)
+			case strings.HasPrefix(joined, "get "):
+				return exec.Command("bash", "-c", "! grep -q 'v0.0.0-00010101000000-000000000000' go.mod")
+			case joined == "mod tidy":
+				return exec.Command("true")
+			}
+		case "gotest":
+			return exec.Command("echo", "tests ok")
+		}
+		return orig(name, args...) // real git
+	}
+
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+	g.SetConsoleOutput(func(string) {})
+	g.SetRetryConfig(time.Millisecond, 1)
+
+	outcome, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.3.0"}}, "")
+	if err != nil {
+		t.Fatalf("UpdateDependentModule failed: %v", err)
+	}
+	if outcome.Status != devflow.CascadeStatusLocal {
+		t.Errorf("want CascadeStatusLocal, got %+v", outcome)
+	}
+	after, _ := os.ReadFile(filepath.Join(depDir, "go.mod"))
+	if !strings.Contains(string(after), "github.com/test/mylib v0.3.0") {
+		t.Errorf("go.mod must contain github.com/test/mylib v0.3.0, got:\n%s", after)
+	}
+	if strings.Contains(string(after), "replace github.com/test/mylib") {
+		t.Errorf("go.mod must not contain replace github.com/test/mylib, got:\n%s", after)
+	}
+}
+
 // Real git and real go vet: HEAD calls B, which exists only in an uncommitted file.
 func TestDepsOnly_CleanTreeIsTheLastCommit(t *testing.T) {
 	depDir := filepath.Join(t.TempDir(), "myapp")

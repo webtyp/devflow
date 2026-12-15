@@ -1,425 +1,136 @@
 ---
-PLAN: "fix(gopush): local replaces in nested modules (tests/go.mod, stories/go.mod) are reconciled like the root go.mod"
-EXECUTOR: antigravity
+PLAN: "fix(gopush): una sola cascada, transitiva y en orden; el require se fija al quitar el replace (GOPUSH_CASCADE D1, D2)"
+EXECUTOR: local
 REVIEWER: none
 ---
 
-> Read AGENTS.md at the repo root before any change.
-> **Finish by yourself:** when the delivery check passes, you are done. Never ask whether to proceed.
+> Lee `AGENTS.md` en la raíz del repo antes de cualquier cambio.
+> **Termina solo:** cuando la verificación de entrega pase, deja el árbol listo; no preguntes si seguir.
 
-# gopush leaves local replaces in nested `go.mod` files
+# Plan — la cascada de `gopush` llega a todos y no se traba con un `require` falso
 
-## The defect (seen 2026-12-07)
+Master: `webtyp/docs/GOPUSH_CASCADE_MASTER_PLAN.md` (D1, D2). Skill: **bug-fix-flow** (prueba que falla primero).
 
-`webtyp/rpc`, `webtyp/auth` and `webtyp/dbsync` were tagged with `tests/go.mod` still containing
-`replace webtyp.com/router => ../../router` and `replace webtyp.com/crud => ../../crud`. Those tags build only on
-this machine. gopush reads replaces only from the **root** `go.mod`, in three places:
+## Los dos defectos (comprobados 2026-12-15)
 
-| Site | What it does today | Hole |
-|---|---|---|
-| `reconcileOwnReplaces` (`go_replaces.go`) | before a tag, pins every replaced module that is published, refuses the tag if one is not | reads only `<root>/go.mod` |
-| `UpdateDependentModule` step 4 (`go_handler.go`) | the cascade drops the dependent's replace of the module just published | calls `RemoveReplace` only on the root `go.mod` |
-| `GoModHandler.ObjectsToPublish` (`go_mod.go`) | a dependent with a replace of another module goes deps-only (no tag) | `HasOtherReplaces` looks only at the root `go.mod` |
+1. **No llega al segundo nivel.** `Push` (paso 6, `go_handler.go` ~480) y `CascadeHead` (`go_handler.go` ~266) llaman a
+   `UpdateDependents` (`go_mod.go:676`): solo dependientes **directos**, en paralelo. Cada uno se publica con
+   `depHandler.Push(commitMsg, "", true, true, true, …)` (`go_handler.go` ~753), cuyo quinto argumento apaga su cascada:
+   los dependientes del dependiente nunca suben (2026-12-15: `appkit` → `appkitc` publicado, `app` quedó atrás, dos veces).
+   La cascada transitiva y ordenada ya existe y tiene pruebas — `BuildDependentGraph` + `RunCascade` (`cascade.go:57,216`,
+   `tests/cascade_test.go`) — pero nada fuera de las pruebas la llama.
+2. **Se traba con un `require` falso.** `UpdateDependentModule` (`go_handler.go` ~633) quita el `replace` con
+   `RemoveReplace` y luego corre `go get <mod>@<tag>`. Si el `require` dice `v0.0.0-00010101000000-000000000000`
+   (lo que deja un `replace` hacia un módulo sin publicar), Go no carga el grafo y `go get` falla:
+   `invalid version: unknown revision 000000000000` (8 dependientes de `layout` v0.3.184). `go_replaces.go:64` ya lo
+   resuelve bien con `go mod edit -dropreplace=<mod> -require=<mod>@<tag>`.
 
-A nested module is every direct subfolder with its own `go.mod`: `findSubModuleDirs(root)` in `gotest.go` (already
-used by the cascade to snapshot and tidy them). A replace that points **inside the repo** (`tests/go.mod`:
-`replace webtyp.com/rpc => ..`) is the repo's own module and always stays, as `TestOwnReplaces_SelfReferenceIsKept`
-already rules for the root.
+**Huecos (bug-fix-flow paso 2):** dos caminos para una misma intención (cascada directa y transitiva), y el correcto estaba
+desconectado; dos funciones que fijan una versión tras quitar un `replace`, una de ellas mal. Se cierran dejando **un**
+camino y **una** función.
 
-## Tools
+## Etapa 0 — línea base
 
-```bash
-go install webtyp.com/devflow/cmd/gotest@latest
-export PATH="$PATH:$(go env GOPATH)/bin"
-```
+`gotest` en `webtyp/devflow` → anotar el resultado. Árbol limpio esperado (v0.4.248).
 
-## Design gate
+## Etapa 1 — las pruebas que fallan primero
 
-1. **Prior art:** Go workspaces (`go.work`, https://go.dev/ref/mod#workspaces) keep local overrides out of `go.mod`
-   entirely; `goreleaser` refuses a dirty tree; `gorelease` (golang.org/x/exp/cmd/gorelease) reports a `replace` as
-   incompatible with publishing. All agree a published `go.mod` carries no local path. gopush already applies that
-   to the root; this extends it to every module of the repo.
-2. **Names:** no exported symbol changes. Messages name the file: `github.com/x/lib in tests/go.mod (uncommitted work)`.
-3. **Ledger:** concepts +0, files the developer touches −1 (no hand clean-up of `tests/go.mod`), ways to do it +0.
-4. **Where:** `devflow`, the only owner of gopush.
-5. **Deletes:** the manual step «remove the replace from tests/go.mod by hand».
+1. **`tests/cascade_test.go`, nueva `TestCascadeHeadReachesTheDependentOfADependent`.**
+   - Armar el repo como `TestPush_MissingSubmoduleTagOnTaggedHeadPublishesIt` (`tests/go_selfdep_test.go`):
+     `ws, repoDir, _ := setupSubmoduleRepo(t)`, `git add .`, `commit`, `tag v0.0.1`, `push -u origin main v0.0.1`.
+     `t.Setenv("GOPROXY", "off")`.
+   - En `ws` crear dos módulos sin git: `ws/b/go.mod` = `module github.com/test/b` + `require github.com/test/mod v0.0.0`,
+     y `ws/c/go.mod` = `module github.com/test/c` + `require github.com/test/b v0.0.0` (el módulo del repo de
+     `setupSubmoduleRepo` es `github.com/test/mod`; confirmarlo leyendo esa función).
+   - `g.SetCascadeProcessFn(fake)` y `t.Cleanup(func() { g.SetCascadeProcessFn(nil) })`. El `fake` guarda `(node.ModulePath, bumps)`
+     y responde `CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.5.0"}` para `github.com/test/b`, y
+     `CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.0.1"}` para cualquier otro.
+   - `defer testChdir(t, repoDir)()`, crear el handler como en esa prueba, y llamar `gh.CascadeHead(ws)`.
+   - Exigir: `github.com/test/c` fue procesado y sus `bumps` contienen `{ModulePath: "github.com/test/b", NewVersion: "v0.5.0"}`;
+     `github.com/test/b` fue procesado **antes** que `github.com/test/c`.
+   - Hoy falla: `CascadeHead` no pasa por el procesador.
+2. **`tests/depsonly_test.go`, nueva `TestCascadePinsTheRequireWhenItDropsTheReplace`.** Copiar el armado de
+   `TestDepsOnly_UncommittedGoModGetsTheBumpWithoutACommit` (repo git en `depDir`, `go.mod` sin commit → resultado
+   `CascadeStatusLocal`, sin puerta), con este `go.mod` sin commit:
+   ```
+   module github.com/test/myapp
 
-## Stage 1 — red tests (commit them first)
+   go 1.20
 
-Two test files, verified red against the current code and green after Stage 2.
+   require github.com/test/mylib v0.0.0-00010101000000-000000000000
 
-1. Append to `tests/own_replaces_test.go` (reuses `ownReplacesWorkspace`, `goCommandsMocked`, `testChdir`,
-   `newGoHandlerWithMockBackup` already in the package):
+   replace github.com/test/mylib => ../mylib
+   ```
+   - En el `command.Exec` falso: `go mod edit …` corre el `go` real (`return orig(name, args...)`); `go get …` responde
+     `exec.Command("bash", "-c", "! grep -q 'v0.0.0-00010101000000-000000000000' go.mod")` (como Go real: falla mientras el
+     `require` falso siga ahí); `go mod tidy` → `exec.Command("true")`; `go version` y `gotest` como en la prueba copiada.
+   - `g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.3.0"}}, "")`.
+   - Exigir: sin error, `outcome.Status == devflow.CascadeStatusLocal`, y el `go.mod` final contiene
+     `github.com/test/mylib v0.3.0` y no contiene `replace github.com/test/mylib`.
+   - Hoy falla: `go get failed after retries`.
 
-```go
-// withTestModule gives app a tests/ module (as webtyp repos keep heavy test dependencies apart, skill
-// isomorphic-libraries) that replaces its parent with "=> .." and lib with a local path. It returns the tests dir.
-func withTestModule(t *testing.T, app string) string {
-	t.Helper()
-	tests := filepath.Join(app, "tests")
-	os.MkdirAll(tests, 0o755)
-	os.WriteFile(filepath.Join(tests, "go.mod"), []byte("module github.com/test/app/tests\n\ngo 1.20\n\n"+
-		"require (\n\tgithub.com/test/app v0.0.0-00010101000000-000000000000\n\tgithub.com/test/lib v0.0.0-00010101000000-000000000000\n)\n\n"+
-		"replace github.com/test/app => ..\n\nreplace github.com/test/lib => ../../lib\n"), 0o644)
-	os.WriteFile(filepath.Join(tests, "x_test.go"), []byte("package tests\n"), 0o644)
-	return tests
-}
+`go test ./tests/ -run 'TestCascadeHeadReachesTheDependentOfADependent|TestCascadePinsTheRequireWhenItDropsTheReplace'`
+→ las dos fallan por la razón dicha. Si alguna falla por otra razón (armado), corregir el armado, no el código.
 
-func TestOwnReplaces_TestModuleReplaceIsPinned(t *testing.T) {
-	app, _ := ownReplacesWorkspace(t)
-	tests := withTestModule(t, app)
-	goCommandsMocked(t)
-	defer testChdir(t, app)()
-	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+## Etapa 2 — una sola función que fija la versión (D1)
 
-	if _, err := g.Push("fix", "v0.0.1", true, true, true, true, false, false, ""); err != nil {
-		t.Fatalf("Push: %v", err)
-	}
-	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
-	if strings.Contains(string(mod), "replace github.com/test/lib") {
-		t.Errorf("tests/go.mod must not keep the replace of a published module:\n%s", mod)
-	}
-	if !strings.Contains(string(mod), "github.com/test/lib v1.2.3") {
-		t.Errorf("tests/go.mod must require lib at its published tag v1.2.3:\n%s", mod)
-	}
-	if !strings.Contains(string(mod), "replace github.com/test/app => ..") {
-		t.Errorf("the replace of the repo's own module must stay:\n%s", mod)
-	}
-}
+1. `go_replaces.go`: extraer de la línea ~64 una función sin exportar
+   `func pinRequire(dir, module, version string) error` que corre
+   `command.RunInDir(dir, "go", "mod", "edit", "-dropreplace="+module, "-require="+module+"@"+version)`; el bucle de `pins`
+   la llama (mismo mensaje de error que hoy).
+2. `go_handler.go` `UpdateDependentModule`: en los dos bucles de `go get` (submódulos ~670 y raíz ~678), antes de cada
+   `command.RunWithRetry(..., "go", []string{"get", target}, ...)`, llamar `pinRequire(<dir del bucle>, bump.ModulePath, bump.NewVersion)`;
+   si falla, `return g.reportFail(depName, err)`. En los submódulos, solo para los que tenían el `replace`
+   (los `h.Modified` del bucle actual) y que requieren el módulo (`h` lo nombra en su `go.mod`); en la raíz, para cada `bump`.
 
-func TestOwnReplaces_TestModuleUnpublishedRefusesToTag(t *testing.T) {
-	app, lib := ownReplacesWorkspace(t)
-	tests := withTestModule(t, app)
-	// only tests/go.mod replaces lib: the root requires it at a real tag
-	os.WriteFile(filepath.Join(app, "go.mod"), []byte("module github.com/test/app\n\ngo 1.20\n"), 0o644)
-	os.WriteFile(filepath.Join(lib, "wip.go"), []byte("package lib\n"), 0o644)
-	goCommandsMocked(t)
-	defer testChdir(t, app)()
-	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
+## Etapa 3 — una sola cascada: transitiva y en orden (D2)
 
-	_, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, "")
-	if err == nil || !strings.Contains(err.Error(), "github.com/test/lib") || !strings.Contains(err.Error(), "tests/go.mod") {
-		t.Fatalf("a replace in tests/go.mod of a module with unpublished work must refuse to tag, naming the module and the file; got %v", err)
-	}
-	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
-	if !strings.Contains(string(mod), "replace github.com/test/lib => ../../lib") {
-		t.Error("a refused publish must leave tests/go.mod untouched")
-	}
-}
-```
+1. `cascade.go` `findAllModules`: excluir también todo módulo **dentro** del repo que se publica (no solo la raíz), con la misma
+   regla que hoy usa `FindDependentModules` (`go_mod.go` ~730: prefijo `absRoot + separador`). Sus submódulos (`tests/`,
+   `stories/`) los prepara `syncInternalSubmodules` antes del commit; nunca son nodos de la cascada.
+2. `cascade.go` `defaultCascadeProcessor`: antes de `UpdateDependentModule`, por cada `bump`
+   `if err := g.WaitForVersionAvailable(b.ModulePath, b.NewVersion); err != nil { return CascadeOutcome{}, err }`.
+   La espera pasa de «una vez para la raíz» a «antes de usar cada versión», que cubre también las publicadas dentro de la ola.
+   Hoy una espera fallida terminaba la cascada en silencio (`return nil` tras imprimir `⏳`); ahora es un fallo del nodo,
+   que `RunCascade` anota en el registro de fallos (`cascade_failures.json`) y se ve al final de `gopush`.
+3. `RunCascade`: primera línea de salida `g.consoleOutput(fmt.Sprintf("🚀 Cascade: %d modules in dependency order", len(nodes)))`
+   (reemplaza a la de `UpdateDependents`). Sin otros cambios: ya pasa a cada nodo las versiones publicadas antes en la ola.
+4. Nueva función sin exportar en `cascade.go`:
+   ```go
+   // cascade moves every module that depends on modulePath, directly or through another one, to version, in dependency order.
+   func (g *Go) cascade(modulePath, version, searchPath string) error {
+       report := g.RunCascade(modulePath, version, "", searchPath)
+       for _, e := range report.Entries {
+           if e.ModulePath == modulePath && e.Status == CascadeStatusFailed {
+               return fmt.Errorf("%s", e.Detail) // the graph itself could not be built
+           }
+       }
+       return nil
+   }
+   ```
+   (El único error que se devuelve es el del grafo; los fallos de cada nodo ya quedan en el reporte y en el registro.)
+5. Llamadores: `go_handler.go` `CascadeHead` (~266), `Push` paso 6 (~480) y `go_selfdep.go` `cascadeSubmodules` (~163) cambian
+   `g.UpdateDependents(...)` por `g.cascade(...)` con los mismos argumentos.
+6. Borrar `UpdateDependents` y `FindDependentModules` (`go_mod.go` ~675–760). Pruebas que los usan:
+   - `tests/coverage_test.go` `TestGoUpdateDependentsNoSearchPath`: borrarla (la cubre `BuildDependentGraph`).
+   - `tests/go_selfdep_test.go` ~53: la comprobación «excluye submódulos internos» pasa a `gh.BuildDependentGraph("github.com/parent", tmpDir)`:
+     ningún nodo con `Dir` dentro del repo. Actualizar el comentario de ~189 (`cascadeSubmodules` ya no llama `UpdateDependents`).
+7. No tocar `UpdateDependentModule` más allá de la etapa 2: sigue publicando cada dependiente con su cascada apagada
+   (quinto argumento `true`), porque ahora la ola completa la lleva `RunCascade`.
 
-2. New file `tests/nested_replaces_test.go`:
+## Etapa 4 — documentación
 
-```go
-package devflow_test
+- `docs/GOPUSH.md`, pasos 7–8: «For each dependent (in parallel)» → «Every module that depends on it, directly or through another
+  dependent, in dependency order: a dependent published in the cascade passes its new version to its own dependents». En la viñeta
+  de `replace`: «Removes the replace … and pins the require to the published version (`go mod edit -dropreplace -require`) before
+  `go get`». La espera por la versión: «waits for each version before using it; a version that never appears is a failure of that
+  dependent, recorded in the ledger».
+- `docs/diagrams/`: si algún diagrama muestra la cascada en paralelo, actualizarlo (buscar `parallel`).
 
-import (
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"sync"
-	"testing"
-	"time"
+## Verificación de entrega
 
-	"webtyp.com/command"
-	"webtyp.com/devflow"
-	gitmod "webtyp.com/git"
-)
-
-// A repo keeps heavy test dependencies in tests/go.mod (skill isomorphic-libraries). A local replace written there
-// while a change spans repos must be dropped by the cascade exactly like the one in the root go.mod, or the next
-// publish carries it (2026-12-07: rpc, auth and dbsync tagged a tests/go.mod with replaces of router and crud).
-
-// nestedReplacesDependent builds a dependent repo whose root requires mylib and whose tests/go.mod replaces both its
-// own module (=> .., legitimate) and mylib (=> ../../mylib, a cross-repo local replace). extraTestsReplace is
-// appended to tests/go.mod. The tree has uncommitted work (notes.txt), so the cascade commits deps-only and creates
-// no tag: the test is about go.mod, not tagging. It returns the dependent dir and a pointer to the go commands run, each as "dir: args".
-func nestedReplacesDependent(t *testing.T, extraTestsReplace string) (depDir string, goCalls *[]string) {
-	t.Helper()
-	tmp := t.TempDir()
-	depDir = filepath.Join(tmp, "myapp")
-	tests := filepath.Join(depDir, "tests")
-	os.MkdirAll(tests, 0o755)
-	os.WriteFile(filepath.Join(depDir, "go.mod"), []byte("module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0\n"), 0o644)
-	os.WriteFile(filepath.Join(tests, "go.mod"), []byte("module github.com/test/myapp/tests\n\ngo 1.20\n\n"+
-		"require (\n\tgithub.com/test/myapp v0.0.0\n\tgithub.com/test/mylib v0.0.0\n)\n\n"+
-		"replace github.com/test/myapp => ..\n\nreplace github.com/test/mylib => ../../mylib\n"+extraTestsReplace), 0o644)
-
-	var mu sync.Mutex
-	calls := []string{}
-	orig := command.Exec
-	t.Cleanup(func() { command.Exec = orig })
-	command.Exec = func(name string, args ...string) *exec.Cmd {
-		joined := strings.Join(args, " ")
-		switch name {
-		case "git":
-			switch {
-			case joined == "rev-parse --show-toplevel":
-				return exec.Command("echo", depDir)
-			case strings.HasPrefix(joined, "status --porcelain"):
-				return exec.Command("echo", " M notes.txt")
-			case strings.HasPrefix(joined, "diff"):
-				return exec.Command("false")
-			}
-			return exec.Command("true")
-		case "go":
-			if joined == "version" {
-				return exec.Command("echo", "go version go1.20 linux/amd64")
-			}
-			if strings.HasPrefix(joined, "list -m -f") {
-				return exec.Command("echo", "v0.0.0") // GetCurrentVersion
-			}
-			cmd := exec.Command("true")
-			mu.Lock()
-			calls = append(calls, "go "+joined)
-			mu.Unlock()
-			return cmd
-		case "gotest":
-			return exec.Command("echo", "tests ok")
-		}
-		return orig(name, args...)
-	}
-	return depDir, &calls
-}
-
-func TestNestedReplaces_CascadeDropsReplaceInTestModule(t *testing.T) {
-	depDir, _ := nestedReplacesDependent(t, "")
-	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
-	g.SetConsoleOutput(func(string) {})
-	g.SetRetryConfig(time.Millisecond, 1)
-
-	if _, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "feat: test"); err != nil {
-		t.Fatalf("UpdateDependentModule: %v", err)
-	}
-	mod, _ := os.ReadFile(filepath.Join(depDir, "tests", "go.mod"))
-	if strings.Contains(string(mod), "replace github.com/test/mylib") {
-		t.Errorf("the cascade must drop the replace of the published module from tests/go.mod:\n%s", mod)
-	}
-	if !strings.Contains(string(mod), "replace github.com/test/myapp => ..") {
-		t.Errorf("the replace of the dependent's own module must stay:\n%s", mod)
-	}
-}
-
-func TestNestedReplaces_OtherReplaceInTestModuleGoesDepsOnly(t *testing.T) {
-	depDir, _ := nestedReplacesDependent(t, "\nreplace github.com/test/other => ../../other\n")
-	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
-	g.SetConsoleOutput(func(string) {})
-	g.SetRetryConfig(time.Millisecond, 1)
-
-	outcome, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "feat: test")
-	if err != nil {
-		t.Fatalf("UpdateDependentModule: %v", err)
-	}
-	if outcome.Status != devflow.CascadeStatusDepsOnly || !strings.Contains(outcome.Reason, gitmod.ObjectionOtherReplaces) {
-		t.Errorf("a replace of another module in tests/go.mod must make the dependent deps-only (%s), got %+v", gitmod.ObjectionOtherReplaces, outcome)
-	}
-	mod, _ := os.ReadFile(filepath.Join(depDir, "tests", "go.mod"))
-	if !strings.Contains(string(mod), "replace github.com/test/other => ../../other") {
-		t.Errorf("a replace of a module that was not published stays until that module is:\n%s", mod)
-	}
-}
-```
-
-Run `go test ./tests -run 'TestNestedReplaces|TestOwnReplaces_TestModule'`: all four must FAIL now.
-
-## Stage 2 — the fix (three sites)
-
-Apply exactly this diff (verified: the four tests pass and the full `gotest` is green). `go_mod.go` gains the
-import `"slices"`.
-
-```diff
---- go_handler.go
-+++ go_handler.go
-@@ -620,9 +620,22 @@
- 	}()
- 
- 	// 4. Check if already up-to-date AND no replace to remove
-+	// A nested module (tests/go.mod, stories/go.mod) may carry the same local replace as the root: it is dropped
-+	// with it, and that module is moved to the new version too.
-+	var subMods []*GoModHandler
-+	for _, sub := range findSubModuleDirs(depDir) {
-+		h := NewGoModHandler()
-+		h.SetRootDir(sub)
-+		subMods = append(subMods, h)
-+	}
- 	anyChange := false
- 	for _, bump := range bumps {
- 		canRemove := gomod.RemoveReplace(bump.ModulePath)
-+		for _, h := range subMods {
-+			if h.RemoveReplace(bump.ModulePath) {
-+				canRemove = true
-+			}
-+		}
- 		currentVer, err := g.GetCurrentVersion(depDir, bump.ModulePath)
- 		if err == nil {
- 			if gitmod.CompareVersions(currentVer, bump.NewVersion) < 0 || canRemove {
-@@ -646,6 +659,20 @@
- 			return g.reportFail(depName, fmt.Errorf("failed to save go.mod: %w", err))
- 		}
- 	}
-+	for _, h := range subMods {
-+		if !h.Modified {
-+			continue
-+		}
-+		if err := h.Save(); err != nil {
-+			return g.reportFail(depName, fmt.Errorf("failed to save %s/go.mod: %w", filepath.Base(h.rootDir), err))
-+		}
-+		for _, bump := range bumps {
-+			target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
-+			if _, err := command.RunWithRetry(h.rootDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
-+				return g.reportFail(depName, fmt.Errorf("go get in %s failed after retries: %w", filepath.Base(h.rootDir), err))
-+			}
-+		}
-+	}
- 
- 	for _, bump := range bumps {
- 		target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
---- go_mod.go
-+++ go_mod.go
-@@ -6,6 +6,7 @@
- 	"os"
- 	"os/exec"
- 	"path/filepath"
-+	"slices"
- 	"strings"
- 	"sync"
- 	"time"
-@@ -372,6 +373,21 @@
- 	if m.HasOtherReplaces(ctx.ModulePaths...) {
- 		return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
- 	}
-+	root, _ := filepath.Abs(ctx.RepoDir)
-+	for _, sub := range findSubModuleDirs(ctx.RepoDir) {
-+		h := NewGoModHandler()
-+		h.SetRootDir(sub)
-+		entries, _ := h.GetReplacePaths()
-+		for _, e := range entries {
-+			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
-+				continue // tests/go.mod: "=> .." is the repo's own module
-+			}
-+			if slices.Contains(ctx.ModulePaths, e.ModulePath) {
-+				continue // the module being bumped: its replace is dropped by the cascade
-+			}
-+			return gitmod.ActionDepsOnly, gitmod.ObjectionOtherReplaces
-+		}
-+	}
- 	return gitmod.ActionNone, ""
- }
- 
---- go_replaces.go
-+++ go_replaces.go
-@@ -25,30 +25,33 @@
- //   - it is not published: the publish is refused naming it, unless KeepReplaces says to go ahead;
- //   - a replace to this module's own directory ("=> ./", a subpackage's go.mod) is not another module's: it stays.
- func (g *Go) reconcileOwnReplaces() error {
--	gomod := &GoModHandler{}
--	gomod.SetRootDir(g.rootDir)
--	entries, err := gomod.GetReplacePaths()
--	if err != nil {
--		return fmt.Errorf("go.mod replaces could not be read: %w", err)
--	}
- 	root, err := filepath.Abs(g.rootDir)
- 	if err != nil {
- 		return err
- 	}
- 
--	type pin struct{ module, tag string }
-+	type pin struct{ dir, file, module, tag string }
- 	var pins []pin
- 	var unpublished []string
--	for _, e := range entries {
--		if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
--			continue
-+	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
-+		file, _ := filepath.Rel(root, filepath.Join(dir, "go.mod"))
-+		gomod := &GoModHandler{}
-+		gomod.SetRootDir(dir)
-+		entries, err := gomod.GetReplacePaths()
-+		if err != nil {
-+			return fmt.Errorf("%s replaces could not be read: %w", file, err)
- 		}
--		tag, why := publishedTag(e.LocalPath)
--		if why != "" {
--			unpublished = append(unpublished, e.ModulePath+" ("+why+")")
--			continue
-+		for _, e := range entries {
-+			if e.LocalPath == root || strings.HasPrefix(e.LocalPath, root+string(filepath.Separator)) {
-+				continue // the repo's own module (tests/go.mod: "=> ..") is not another module
-+			}
-+			tag, why := publishedTag(e.LocalPath)
-+			if why != "" {
-+				unpublished = append(unpublished, e.ModulePath+" in "+file+" ("+why+")")
-+				continue
-+			}
-+			pins = append(pins, pin{dir, file, e.ModulePath, tag})
- 		}
--		pins = append(pins, pin{e.ModulePath, tag})
- 	}
- 
- 	if len(unpublished) > 0 && !g.keepReplaces {
-@@ -56,19 +59,24 @@
- 			strings.Join(unpublished, ", "))
- 	}
- 
-+	tidy := map[string]bool{}
- 	for _, p := range pins {
--		if _, err := command.RunInDir(g.rootDir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
--			return fmt.Errorf("go.mod could not pin %s at %s: %w", p.module, p.tag, err)
-+		if _, err := command.RunInDir(p.dir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
-+			return fmt.Errorf("%s could not pin %s at %s: %w", p.file, p.module, p.tag, err)
- 		}
--		g.log("go.mod:", p.module, "required at", p.tag, "(local replace dropped)")
-+		g.log(p.file+":", p.module, "required at", p.tag, "(local replace dropped)")
-+		tidy[p.dir] = true
- 	}
--	if len(pins) > 0 {
-+	for _, dir := range append([]string{root}, findSubModuleDirs(root)...) {
-+		if !tidy[dir] {
-+			continue
-+		}
- 		// GOPROXY=direct: a tag created minutes ago is not in the module proxy yet.
- 		cmd := command.Exec("go", "mod", "tidy")
--		cmd.Dir = g.rootDir
-+		cmd.Dir = dir
- 		cmd.Env = append(os.Environ(), "GOPROXY=direct", "GOFLAGS=-mod=mod")
- 		if out, err := cmd.CombinedOutput(); err != nil {
--			return fmt.Errorf("go mod tidy failed after pinning replaced modules: %w\n%s", err, out)
-+			return fmt.Errorf("go mod tidy failed in %s after pinning replaced modules: %w\n%s", dir, err, out)
- 		}
- 	}
- 	return nil
-```
-
-## Stage 3 — docs
-
-- `docs/GOPUSH.md` line 17 (`--keep-replaces`): «reconciles this module's own `go.mod`» → «reconciles this module's
-  own `go.mod` and every nested module's (`tests/go.mod`, `stories/go.mod`); a replace pointing inside the repo
-  (`=> ..`) is the repo's own module and stays».
-- `docs/GOPUSH.md` line 37 (Guard check): after «If it has local `replace`s for OTHER modules» add «(in the root
-  `go.mod` or in a nested one)»; line 39: «Removes replace directive for published module» → «Removes the replace of
-  the published module from the root `go.mod` and every nested `go.mod`, and `go get`s it there».
-- If `docs/TESTS.md` exists, add one row per new test (format of the **testing** skill).
-- Skill `~/Dev/Project/webtyp/devskills/skills/codejob/SKILL.md`, bullet «The module being published carries no local
-  replaces either»: after «Before it creates a tag, `gopush` reconciles its own `go.mod`» add «and every nested
-  `go.mod` (`tests/`, `stories/`)». Then run the skill sync described in the **devskills** skill.
-
-## Delivery check
-
-- `gotest` in `webtyp/devflow` green (a failure or a test that could not run = failed delivery).
-- `grep -n "findSubModuleDirs" go_replaces.go go_mod.go go_handler.go` → one hit in each file at least.
-- `goinstall` (installs the new `gopush`), then in `webtyp/rpc`: `grep -n '=> \.\./\.\.' tests/go.mod` → empty.
-
-## Out of scope (note for the owner)
-
-A nested module can keep an old *indirect* version that no longer compiles with a newer dependency (2026-12-07:
-`clinical_encounter/stories` and `service_catalog/stories` held `devbrowser` v0.6.32 after `mcp` removed `Tool.Args`).
-The same day `appointment_booking`, `business_calendar`, `room_layout` and `staff_manager` had `stories/go.mod` with `mcp` v0.3.37 and `crud` v0.0.27, which no longer compile with `router` v0.5.18, and 7 nested `go.mod` (`layout/tests`, `svg/tests`, 5 `stories`) carried replaces committed long ago (cleaned by hand). That is a different hole: the cascade does not reach a nested module that holds the dependency only as `// indirect`. It gets its own plan.
-
-## Stages
-
-| # | Files | Done when |
-|---|---|---|
-| 1 | `tests/own_replaces_test.go`, `tests/nested_replaces_test.go` | the 4 tests fail |
-| 2 | `go_replaces.go`, `go_handler.go`, `go_mod.go` | the 4 tests pass, `gotest` green |
-| 3 | `docs/GOPUSH.md`, `docs/TESTS.md` (if present), devskills `codejob` | text as above |
+- Las dos pruebas de la etapa 1 pasan; `tests/cascade_test.go` completo pasa.
+- `gotest` en `webtyp/devflow` ✅.
+- `grep -rn "UpdateDependents\|FindDependentModules" --include=*.go .` → vacío.
+- `go install ./cmd/gopush` (para probarlo en local; la publicación la hace F2 del master).
+- Al terminar: `mv docs/PLAN_CASCADE.md docs/LAST_PLAN_EXECUTED.md` y marcar F1 en el master.

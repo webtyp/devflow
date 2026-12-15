@@ -14,7 +14,6 @@ import (
 	"webtyp.com/command"
 	wpath "webtyp.com/filepath"
 	gitmod "webtyp.com/git"
-	"webtyp.com/modfind"
 )
 
 // GoModHandler represents a parsed go.mod file and handles file events
@@ -670,93 +669,6 @@ func (g *Go) WaitForVersionAvailable(modulePath, version string) error {
 		}
 	}
 	return fmt.Errorf("version %s not available after %d attempts", version, maxRetries)
-}
-
-// UpdateDependents updates modules that depend on the current one
-func (g *Go) UpdateDependents(modulePath, version, searchPath string) error {
-	if searchPath == "" {
-		searchPath = ".."
-	}
-
-	dependents, err := g.FindDependentModules(modulePath, searchPath)
-	if err != nil {
-		return err
-	}
-
-	if len(dependents) == 0 {
-		return nil
-	}
-
-	if err := g.WaitForVersionAvailable(modulePath, version); err != nil {
-		g.consoleOutput(fmt.Sprintf("⏳ %s", err))
-		return nil
-	}
-
-	var wg sync.WaitGroup
-	semaphore := make(chan struct{}, 5)
-
-	g.consoleOutput(fmt.Sprintf("🚀 Updating %d dependents in parallel...", len(dependents)))
-
-	for _, depDir := range dependents {
-		wg.Add(1)
-		go func(dir string) {
-			defer wg.Done()
-			semaphore <- struct{}{}
-			defer func() { <-semaphore }()
-			// Every outcome — success, skip and failure alike — is streamed via
-			// consoleOutput inside UpdateDependentModule, so one line per dependent
-			// always reaches the terminal and the count above stays honest.
-			_, _ = g.UpdateDependentModule(dir, []gitmod.DepBump{{ModulePath: modulePath, NewVersion: version}}, "")
-		}(depDir)
-	}
-
-	wg.Wait()
-	return nil
-}
-
-// FindDependentModules searches for modules that have modulePath as dependency.
-// It excludes modules located inside the current project's root directory.
-func (g *Go) FindDependentModules(modulePath, searchPath string) ([]string, error) {
-	var dependents []string
-
-	absRoot, _ := filepath.Abs(g.rootDir)
-
-	mods, err := modfind.WorkspaceModules(searchPath)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, m := range mods {
-		dir := m.Dir
-		absDir, _ := filepath.Abs(dir)
-
-		// Exclude internal submodules
-		if strings.HasPrefix(absDir, absRoot+string(os.PathSeparator)) || absDir == absRoot {
-			continue
-		}
-
-		if g.HasDependency(filepath.Join(dir, "go.mod"), modulePath) {
-			dependents = append(dependents, dir)
-		}
-	}
-
-	// A dependent's child submodule (e.g. tests/) is tidied by its parent's
-	// UpdateDependentModule. Keeping both lets UpdateDependents run them in
-	// parallel on the same tests/go.mod, so a failing submodule restore can
-	// overwrite the parent's committed bump back to the older version.
-	dirs := make(map[string]bool, len(dependents))
-	for _, d := range dependents {
-		dirs[filepath.Clean(d)] = true
-	}
-	kept := dependents[:0:0]
-	for _, d := range dependents {
-		if dirs[filepath.Dir(filepath.Clean(d))] {
-			continue
-		}
-		kept = append(kept, d)
-	}
-
-	return kept, nil
 }
 
 // HasDependency checks if a go.mod contains a specific dependency

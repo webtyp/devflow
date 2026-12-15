@@ -71,30 +71,6 @@ func TestExample(t *testing.T) {}
 	}
 }
 
-func TestGoUpdateDependentsNoSearchPath(t *testing.T) {
-	// Test that default search path ".." works (or at least is used)
-	// We can just call it in a dir structure where .. has nothing relevant
-	dir, cleanup := testCreateGoModule("github.com/test/repo")
-	defer cleanup()
-
-	defer testChdir(t, dir)()
-
-	// Use MockGitClient
-	mockGit := &MockGitClient{
-		log: func(args ...any) {},
-	}
-
-	goHandler, err := devflow.NewGo(mockGit)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// It should not fail, just find nothing
-	if err := goHandler.UpdateDependents("github.com/test/repo", "v0.0.1", ""); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestGoFailures(t *testing.T) {
 	dir, cleanup := testCreateGoModule("github.com/test/repo")
 	defer cleanup()

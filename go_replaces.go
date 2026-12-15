@@ -13,6 +13,12 @@ import (
 // published (gopush --keep-replaces). Replaces of published modules are always reconciled.
 func (g *Go) SetKeepReplaces(keep bool) { g.keepReplaces = keep }
 
+// pinRequire drops any local replace for module and pins its require to version in dir's go.mod.
+func pinRequire(dir, module, version string) error {
+	_, err := command.RunInDir(dir, "go", "mod", "edit", "-dropreplace="+module, "-require="+module+"@"+version)
+	return err
+}
+
 // reconcileOwnReplaces makes this module's own go.mod publishable before a tag is created.
 //
 // A module whose go.mod keeps a local replace of another ecosystem module would be tagged in a state that only
@@ -61,7 +67,7 @@ func (g *Go) reconcileOwnReplaces() error {
 
 	tidy := map[string]bool{}
 	for _, p := range pins {
-		if _, err := command.RunInDir(p.dir, "go", "mod", "edit", "-dropreplace="+p.module, "-require="+p.module+"@"+p.tag); err != nil {
+		if err := pinRequire(p.dir, p.module, p.tag); err != nil {
 			return fmt.Errorf("%s could not pin %s at %s: %w", p.file, p.module, p.tag, err)
 		}
 		g.log(p.file+":", p.module, "required at", p.tag, "(local replace dropped)")

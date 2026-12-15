@@ -219,6 +219,10 @@ func (g *Go) RunCascade(rootModule, rootVersion, rootCause, searchPath string) C
 		return CascadeReport{Entries: []CascadeEntry{{ModulePath: rootModule, Status: CascadeStatusFailed, Detail: err.Error()}}}
 	}
 
+	if len(nodes) > 0 {
+		g.consoleOutput(fmt.Sprintf("🚀 Cascade: %d modules in dependency order", len(nodes)))
+	}
+
 	report := CascadeReport{}
 	// publishedVersions tracks what version each module published in this wave
 	publishedVersions := make(map[string]string)
@@ -273,7 +277,23 @@ func (g *Go) RunCascade(rootModule, rootVersion, rootCause, searchPath string) C
 }
 
 func (g *Go) defaultCascadeProcessor(node CascadeNode, bumps []gitmod.DepBump, rootCause string) (CascadeOutcome, error) {
+	for _, b := range bumps {
+		if err := g.WaitForVersionAvailable(b.ModulePath, b.NewVersion); err != nil {
+			return CascadeOutcome{}, err
+		}
+	}
 	return g.UpdateDependentModule(node.Dir, bumps, rootCause)
+}
+
+// cascade moves every module that depends on modulePath, directly or through another one, to version, in dependency order.
+func (g *Go) cascade(modulePath, version, searchPath string) error {
+	report := g.RunCascade(modulePath, version, "", searchPath)
+	for _, e := range report.Entries {
+		if e.ModulePath == modulePath && e.Status == CascadeStatusFailed {
+			return fmt.Errorf("%s", e.Detail) // the graph itself could not be built
+		}
+	}
+	return nil
 }
 
 func (g *Go) printCascadeReport(report CascadeReport) {
@@ -306,7 +326,7 @@ func (g *Go) findAllModules(searchPath string) (map[string]string, error) {
 	absRoot, _ := filepath.Abs(g.rootDir)
 	modules := make(map[string]string, len(mods))
 	for _, m := range mods {
-		if absDir, _ := filepath.Abs(m.Dir); absDir == absRoot {
+		if absDir, _ := filepath.Abs(m.Dir); absDir == absRoot || strings.HasPrefix(absDir, absRoot+string(filepath.Separator)) {
 			continue
 		}
 		modules[m.Dir] = m.Path

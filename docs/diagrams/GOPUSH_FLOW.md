@@ -57,7 +57,7 @@ flowchart TD
     W --> WC{Cycle or levels > MaxCascadeDepth?}
     WC -- Yes --> WE[Error: abort cascade<br/>nothing published from it]
     WE --> M
-    WC -- No --> L0[RunCascade: per topological level,<br/>parallel workers within the level]
+    WC -- No --> L0[RunCascade: in topological order,<br/>one node at a time]
     L0 --> RPT[Print CascadeReport table]
     RPT --> M
 ```

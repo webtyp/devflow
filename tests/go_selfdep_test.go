@@ -50,15 +50,15 @@ func TestInternalSubmoduleHandling(t *testing.T) {
 	gh, _ := devflow.NewGo(git)
 	gh.SetRootDir(tmpDir)
 
-	// 2. FindDependentModules should EXCLUDE internal submodules
-	deps, err := gh.FindDependentModules("github.com/parent", tmpDir)
+	// 2. BuildDependentGraph should EXCLUDE internal submodules
+	nodes, err := gh.BuildDependentGraph("github.com/parent", tmpDir)
 	if err != nil {
-		t.Fatalf("FindDependentModules failed: %v", err)
+		t.Fatalf("BuildDependentGraph failed: %v", err)
 	}
 
-	for _, dep := range deps {
-		if strings.HasPrefix(dep, tmpDir) {
-			t.Errorf("Internal submodule %s should be excluded from dependents", dep)
+	for _, node := range nodes {
+		if node.Dir == tmpDir || strings.HasPrefix(node.Dir, tmpDir+string(filepath.Separator)) {
+			t.Errorf("Internal submodule %s should be excluded from dependents", node.Dir)
 		}
 	}
 
@@ -186,7 +186,7 @@ func TestPush_TagsAndCascadesPublishableSubmodule(t *testing.T) {
 		t.Errorf("private tests/ submodule must not be tagged; got tags:\n%s", remoteTags)
 	}
 	// consumer depends only on github.com/test/mod/stories, so reaching WaitForVersionAvailable
-	// proves cascadeSubmodules invoked UpdateDependents for the submodule.
+	// proves cascadeSubmodules invoked the cascade for the submodule.
 	if !strings.Contains(strings.Join(console, "\n"), "v0.0.1") {
 		t.Errorf("expected submodule cascade to run for stories@v0.0.1, got console:\n%v", console)
 	}

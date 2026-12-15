@@ -160,7 +160,7 @@ func (g *Go) cascadeSubmodules(parentModulePath, version, searchPath string) err
 		if !g.hasHeadTag(sub.rel + "/" + version) {
 			continue
 		}
-		if err := g.UpdateDependents(sub.modulePath, version, searchPath); err != nil {
+		if err := g.cascade(sub.modulePath, version, searchPath); err != nil {
 			return err
 		}
 	}

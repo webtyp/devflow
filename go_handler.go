@@ -263,7 +263,7 @@ func (g *Go) CascadeHead(searchPath string) (gitmod.PushResult, error) {
 		return gitmod.PushResult{}, err
 	}
 	sp := g.dependentsSearchPath(searchPath)
-	if err := g.UpdateDependents(modulePath, tag, sp); err != nil {
+	if err := g.cascade(modulePath, tag, sp); err != nil {
 		return gitmod.PushResult{}, err
 	}
 	if err := g.cascadeSubmodules(modulePath, tag, sp); err != nil {
@@ -477,7 +477,7 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 
 	// 6. Update dependent modules (only if we have a valid tag)
 	if !skipDependents && createdTag != "" {
-		if err := g.UpdateDependents(modulePath, createdTag, searchPath); err != nil {
+		if err := g.cascade(modulePath, createdTag, searchPath); err != nil {
 			summary = append(summary, fmt.Sprintf("Warning: failed to scan dependents: %v", err))
 		}
 		if err := g.cascadeSubmodules(modulePath, createdTag, searchPath); err != nil {
@@ -667,6 +667,11 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 			return g.reportFail(depName, fmt.Errorf("failed to save %s/go.mod: %w", filepath.Base(h.rootDir), err))
 		}
 		for _, bump := range bumps {
+			if g.HasDependency(filepath.Join(h.rootDir, "go.mod"), bump.ModulePath) {
+				if err := pinRequire(h.rootDir, bump.ModulePath, bump.NewVersion); err != nil {
+					return g.reportFail(depName, err)
+				}
+			}
 			target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
 			if _, err := command.RunWithRetry(h.rootDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
 				return g.reportFail(depName, fmt.Errorf("go get in %s failed after retries: %w", filepath.Base(h.rootDir), err))
@@ -675,6 +680,9 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	}
 
 	for _, bump := range bumps {
+		if err := pinRequire(depDir, bump.ModulePath, bump.NewVersion); err != nil {
+			return g.reportFail(depName, err)
+		}
 		target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
 		if _, err := command.RunWithRetry(depDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
 			return g.reportFail(depName, fmt.Errorf("go get failed after retries: %w", err))

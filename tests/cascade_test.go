@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"webtyp.com/devflow"
 )
@@ -435,5 +436,91 @@ func TestBuildDependentGraph_TestSubmoduleFoldsIntoItsParent(t *testing.T) {
 	}
 	if !got["github.com/test/c/tests"] {
 		t.Error("c/tests must stay a node: its parent c is not in the wave")
+	}
+}
+
+func TestCascadeHeadReachesTheDependentOfADependent(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	ws, repoDir, _ := setupSubmoduleRepo(t)
+	runGitIn(t, repoDir, "add", ".")
+	runGitIn(t, repoDir, "commit", "-m", "init")
+	runGitIn(t, repoDir, "tag", "v0.0.1")
+	runGitIn(t, repoDir, "push", "-u", "origin", "main", "v0.0.1")
+
+	for _, mod := range []struct {
+		name, req string
+	}{
+		{"b", "github.com/test/mod"},
+		{"c", "github.com/test/b"},
+	} {
+		dir := filepath.Join(ws, mod.name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gomod := fmt.Sprintf("module github.com/test/%s\n\ngo 1.24\n\nrequire %s v0.0.0\n", mod.name, mod.req)
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	defer testChdir(t, repoDir)()
+	git, err := gitmod.NewGit()
+	if err != nil {
+		t.Fatalf("NewGit: %v", err)
+	}
+	git.SetRootDir(repoDir)
+	gh, err := devflow.NewGo(git)
+	if err != nil {
+		t.Fatalf("NewGo: %v", err)
+	}
+	gh.SetRootDir(repoDir)
+	gh.SetRetryConfig(time.Millisecond, 1)
+	gh.SetConsoleOutput(func(string) {})
+
+	var mu sync.Mutex
+	var order []string
+	recorded := map[string][]gitmod.DepBump{}
+	gh.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
+		mu.Lock()
+		order = append(order, node.ModulePath)
+		recorded[node.ModulePath] = append([]gitmod.DepBump(nil), bumps...)
+		mu.Unlock()
+		if node.ModulePath == "github.com/test/b" {
+			return devflow.CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.5.0"}, nil
+		}
+		return devflow.CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.0.1"}, nil
+	})
+	t.Cleanup(func() { gh.SetCascadeProcessFn(nil) })
+
+	if _, err := gh.CascadeHead(ws); err != nil {
+		t.Fatalf("CascadeHead: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	cBumps, ok := recorded["github.com/test/c"]
+	if !ok {
+		t.Fatalf("github.com/test/c was not processed; order=%v", order)
+	}
+	hasB := false
+	for _, b := range cBumps {
+		if b.ModulePath == "github.com/test/b" && b.NewVersion == "v0.5.0" {
+			hasB = true
+		}
+	}
+	if !hasB {
+		t.Errorf("github.com/test/c bumps = %+v, want {ModulePath: github.com/test/b, NewVersion: v0.5.0}", cBumps)
+	}
+	bIdx, cIdx := -1, -1
+	for i, m := range order {
+		if m == "github.com/test/b" {
+			bIdx = i
+		}
+		if m == "github.com/test/c" {
+			cIdx = i
+		}
+	}
+	if bIdx < 0 || cIdx < 0 || bIdx >= cIdx {
+		t.Errorf("github.com/test/b must be processed before github.com/test/c; order=%v", order)
 	}
 }
