@@ -11,7 +11,7 @@ require (
 	webtyp.com/context v0.0.23
 	webtyp.com/device v0.1.3
 	webtyp.com/filepath v0.1.3
-	webtyp.com/git v0.0.10
+	webtyp.com/git v0.0.11
 	webtyp.com/keyring v0.2.11
 	webtyp.com/lang v0.1.25
 	webtyp.com/markdown v0.0.3
@@ -40,5 +40,3 @@ require (
 	webtyp.com/unixid v0.3.6 // indirect
 	webtyp.com/webauthn v0.1.16 // indirect
 )
-
-replace webtyp.com/git => ../git
