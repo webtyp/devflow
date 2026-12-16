@@ -7,7 +7,7 @@ Complete Go development automation: project init, testing, versioning, updates, 
 ## Commands
 
 - **[gonew](docs/GONEW.md)** - Initialize new Go projects
-- **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage and badges
+- **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage, badges, and security pentest gate (`gotest -pentest`)
 - **[gopush](docs/GOPUSH.md)** - Automated publish workflow: test + push + update dependents; test submodules (`tests/go.mod`) are tidied and committed with the root `go.mod`.
 - **[devbackup](docs/DEVBACKUP.md)** - Configure and execute automated backups
 - **[badges](docs/BADGES.md)** - Generate SVG badges for README (test status, coverage, etc.)
