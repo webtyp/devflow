@@ -12,7 +12,7 @@ import (
 func main() {
 	devflow.MaybeRunStyleTool()
 	usage := func() {
-		fmt.Println("Usage: gotest [-t seconds] [-no-cache] [-no-stories] [go test flags]")
+		fmt.Println("Usage: gotest [-t seconds] [-no-cache] [-no-stories] [-pentest] [go test flags]")
 		fmt.Println()
 		fmt.Println("No args: Full test suite (vet, style, race, cover, wasm, browser, stories, badges)")
 		fmt.Println("With args: Pass flags to 'go test' (no vet/wasm/stories/badges/cache)")
@@ -21,6 +21,7 @@ func main() {
 		fmt.Println("  -t N         Per-package timeout in seconds (default: 30)")
 		fmt.Println("  -no-cache    Force re-execution of tests, skipping cache")
 		fmt.Println("  -no-stories  Skip E2E user stories (//go:build stories); by default stories run when present")
+		fmt.Println("  -pentest     Run E2E pentest stories (//go:build pentest) and govulncheck")
 		fmt.Println("  -all         Run all tests including integration tests (sets timeout to 60s)")
 		fmt.Println("  -tinygo      Compile the WASM suite with TinyGo instead of the Go toolchain")
 		fmt.Println("               (slow: TinyGo goes through LLVM. Requires tinygo installed.)")
@@ -47,6 +48,7 @@ func main() {
 	runAll := false
 	useTinygo := false
 	skipStories := false
+	runPentest := false
 	var customArgs []string
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
@@ -63,6 +65,9 @@ func main() {
 			noCache = true
 		} else if flag == "-no-stories" {
 			skipStories = true
+		} else if flag == "-pentest" {
+			runPentest = true
+			noCache = true
 		} else if flag == "-all" {
 			runAll = true
 		} else if flag == "-tinygo" {
@@ -101,6 +106,7 @@ func main() {
 		NoCache:     noCache,
 		RunAll:      runAll,
 		SkipStories: skipStories,
+		RunPentest:  runPentest,
 	})
 	if err != nil {
 		fmt.Println("Tests failed:", err)
