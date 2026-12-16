@@ -1,0 +1,19 @@
+services:
+  mantis:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    read_only: true
+    tmpfs:
+      - /tmp:rw,size=2g
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ${TARGET_REPO:?path to repo to audit}:/workspace:ro
+      - ./reports:/reports:rw
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    mem_limit: 4g
+    cpus: 2
