@@ -29,6 +29,7 @@ type TestOptions struct {
 	NoCache     bool     // add -count=1
 	RunAll      bool     // include the packages normally skipped
 	SkipStories bool     // omit E2E user stories (//go:build stories); false = run by default when present
+	RunPentest  bool     // run E2E pentest stories (//go:build pentest) and govulncheck
 }
 
 // Test executes the test suite for the project. The zero TestOptions runs the
@@ -53,7 +54,7 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	}
 
 	// Check cache only for full suite runs
-	if !hasCustomArgs && !noCache {
+	if !hasCustomArgs && !noCache && !opts.RunPentest {
 		cache := gitmod.NewTestCache(g.rootDir)
 		if cache.IsCacheValid() {
 			g.printBehindCascadeFailuresForDir(g.rootDir)
@@ -64,6 +65,10 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	// Coordinate concurrent gotest processes based on current host RAM & CPUs (D4).
 	releaseSlot, _, _ := AcquireGoTestSlot(context.Background(), 0)
 	defer releaseSlot()
+
+	if opts.RunPentest {
+		return g.runPentestSuite(timeoutSec)
+	}
 
 	// Branch based on whether custom args are provided
 	if hasCustomArgs {
