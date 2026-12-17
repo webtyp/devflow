@@ -27,6 +27,11 @@ cascade coordinator** (topological order, one commit+tag per module per wave).
 | `RunCascade` blinda el tag rancio: un nodo saltado o deps-only no propaga nada | [`TestRunCascade_SkippedNodeDoesNotPropagate`](../../tests/cascade_test.go) |
 | `Go.Push` bloqueado por sesión `CODEJOB` activa | [`TestGoPush_BlockedOnRunningPhase`](../../tests/go_handler_test.go) |
 | Node result is a typed `CascadeOutcome`; status is never inferred from substrings | (Contractual type safety) |
+| Local `replace` chain (linear and diamond): discovers unpublished deps transitively (root and `tests/go.mod` submodules), sorts leaves → root, publishes each with its own auto-tag, waits for availability, and pins the tag in consumer | [`TestReplaceChain_LinearOrder`](../../tests/replace_chain_test.go), [`TestReplaceChain_DiamondOrder`](../../tests/replace_chain_test.go), [`TestReplaceChain_SubmoduleReplacePublishedFirst`](../../tests/replace_chain_test.go) |
+| Pre-flight before publishing anything: `replace` cycle, missing target/`go.mod`, or dependency with active `PhaseRunning` session aborts without publishing any repo | [`TestReplaceChain_CycleAbortsBeforePublishing`](../../tests/replace_chain_test.go), [`TestReplaceChain_MissingTargetAbortsBeforePublishing`](../../tests/replace_chain_test.go), [`TestReplaceChain_ActiveSessionAbortsBeforePublishing`](../../tests/replace_chain_test.go) |
+| Explicit tag and message: message reused on deps with changes; explicit tag applies only to root; clean dep with unpushed local tag only pushes the tag | [`TestReplaceChain_ExplicitTagAppliesOnlyToRoot`](../../tests/replace_chain_test.go), [`TestReplaceChain_UnpushedLocalTagPushesWithoutNewCommit`](../../tests/replace_chain_test.go) |
+| Mid-chain failure and compact output: if a dep fails tests, stops chain, saves log to `/tmp/gopush-gate-<name>.log`, and reports published, failed, and pending; on success emits one compact line per repo | [`TestReplaceChain_MidChainFailureStopsAndReports`](../../tests/replace_chain_test.go) |
+| Consolidated cascade: all published modules in the chain trigger a single cascade at the end; a shared external dependent receives all bumps together in one call | [`TestReplaceChain_ConsolidatedCascadeSinglePass`](../../tests/replace_chain_test.go) |
 
 ## Main pipeline
 
@@ -43,8 +48,16 @@ flowchart TD
     V -- No --> VR[go mod verify]
     VR --> VF{Verify pass?}
     VF -- No --> VE[Exit 1: actionable error<br/>unknown revision / checksum / go.sum]
-    VF -- Yes --> E[Run gotest]
-    V -- Yes --> E
+    VF -- Yes --> RC{skipTag or keepReplaces?}
+    V -- Yes --> RC
+    RC -- Yes --> RR[reconcileOwnReplaces]
+    RC -- No --> RG[buildUnpublishedReplaceGraph<br/>pre-flight: cycles, paths, active session]
+    RG -- Error --> RGE[Exit 1: abort before publishing]
+    RG -- Has deps --> RGP["Print 📋 Publish order: ...<br/>publish deps leaves → root (compact output + WaitForVersionAvailable)"]
+    RGP -- Fail --> RGF[Exit 1: log /tmp/gopush-gate-&lt;name&gt;.log<br/>report published, failed, pending]
+    RGP -- Pass --> RR
+    RG -- No deps --> RR
+    RR --> E[Run gotest]
     E --> F{Tests pass?}
     F -- No --> G[Exit 1]
     F -- Yes --> H[git add + commit + push<br/>title = user msg, body = diff --shortstat<br/>tag if !skipTag]
@@ -53,11 +66,11 @@ flowchart TD
     I -- No --> K{skipDependents or --no-cascade?}
     J --> K
     K -- Yes --> M
-    K -- No --> W[BuildDependentGraph<br/>transitive closure + topological sort]
+    K -- No --> W[buildDependentGraphForRoots<br/>transitive closure + topological sort]
     W --> WC{Cycle or levels > MaxCascadeDepth?}
     WC -- Yes --> WE[Error: abort cascade<br/>nothing published from it]
     WE --> M
-    WC -- No --> L0[RunCascade: in topological order,<br/>one node at a time]
+    WC -- No --> L0[runCascadeWave: consolidated single pass<br/>for root + chainPublished + submodules]
     L0 --> RPT[Print CascadeReport table]
     RPT --> M
 ```
@@ -144,6 +157,14 @@ Guard rails:
   ```
 
 ## Output behavior
+
+### Replace chain output (compact)
+
+```text
+📋 Publish order: dom → layout → app
+📦 dom → v0.1.1 ✅
+📦 layout → v0.1.1 ✅
+```
 
 ### Real-time console output (streaming, as each completes)
 
