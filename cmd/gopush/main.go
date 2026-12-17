@@ -12,15 +12,15 @@ import (
 func main() {
 	devflow.MaybeRunStyleTool()
 	usage := func() {
-		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: auto-publish local replace chain + test + git push + consolidated cascade
+		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: publish workspace wave in parallel topological levels + consolidated cascade
 
 Usage:
     gopush 'commit message' [tag]
 
 Arguments:
-    message    Commit message (required; reused for unpublished local replace dependencies)
-    tag        Tag name for the current module (optional, auto-generated if not provided;
-               unpublished replace dependencies always auto-generate their own tag)
+    message    Commit message (required; reused for all unpublished workspace repos)
+    tag        Tag name for the current module (optional; limits publishing to the
+               current module and its replace chain instead of the full workspace wave)
 
 Examples:
     gopush 'feat: new feature'

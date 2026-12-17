@@ -22,10 +22,14 @@ gopush 'commit message' [tag]
 
 0. **CODEJOB protection**: `gopush` rejects publishing if there is an active `CODEJOB` session in the repo's `.env`, as publishing would move the base branch under the agent.
 1. Verifies `go.mod`
-2. **Hierarchical local `replace` chain** (when tagging and `--keep-replaces` is not set):
-   - **Pre-flight**: transitively discovers unpublished local `replace` targets across the root `go.mod` and nested submodules (`tests/go.mod`, `stories/go.mod`), aborting before publishing anything if a cycle, missing `go.mod`, or active `CODEJOB` session (`running`) is found.
-   - **Topological publish (leaves → root)**: prints `📋 Publish order: ...`, publishes each unpublished dependency with the root commit message and an auto-generated tag (or pushes an existing unpushed local tag on a clean `HEAD`), waits for availability, and emits one compact summary line per dependency (`📦 <dep> → <tag> ✅`). Any explicit `[tag]` argument applies only to the root module. On mid-chain failure, stops immediately, writes the full output to `/tmp/gopush-gate-<name>.log`, and reports published, failed, and pending modules.
-   - **Reconcile**: drops local `replace`s and pins each dependency to its published version before running `gotest` on the root.
+2. **Workspace wave by default** (when no `[tag]`, `--no-cascade`, or `--keep-replaces` is passed):
+   - Discovers all unpublished Go repositories across the workspace (`modfind.WorkspaceModules`, grouped by git repo root), skipping repos with an active `CODEJOB` session (`running`).
+   - Builds the global dependency DAG in topological levels (`topologicalLevels`) and executes each level in parallel bounded by `GoTestHostSlots()` (`webtyp/device`).
+   - On failure, cuts only the affected dependency branch (saving full output to `/tmp/gopush-gate-<name>.log`) while allowing independent branches to complete, then returns a summary of published, failed, and blocked repos.
+   - Passing `--no-cascade` or an explicit `[tag]` limits publishing to the current repo and its `replace` chain (`publishReplaceChain`).
+3. **Fast cascade gate & direct proxy**:
+   - `WaitForVersionAvailable` and `go get` use `GOPROXY=direct`, and `verifiedVersions` caches each verified `module@tag` per wave.
+   - Dependent updates run `gotest -t 60 -skip-race -no-badges` with Go's build cache active, while directly edited repos in the wave still run full `gotest` with `-race` and badges.
 3. Runs `gotest` (vet, tests, race, coverage, badges)
 3. **Internal submodules sync**: Any submodule inside the repo that depends on the parent module is automatically updated:
    - Ensures a relative `replace` points to the local parent.

@@ -7,8 +7,8 @@ Complete Go development automation: project init, testing, versioning, updates, 
 ## Commands
 
 - **[gonew](docs/GONEW.md)** - Initialize new Go projects
-- **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage, badges, and security pentest gate (`gotest -pentest`)
-- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: auto-publishes unpublished local `replace` dependencies in topological order, tests, pushes, and runs a single consolidated cascade for dependents; test submodules (`tests/go.mod`) are tidied and committed with the root `go.mod`.
+- **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage, badges, and security pentest gate (`gotest -pentest`, `-skip-race`, `-no-badges`)
+- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: publishes all unpublished workspace repos in parallel topological levels (`webtyp/device`) with a single consolidated cascade (or scoped to the current repo with `--no-cascade` / `[tag]`), using `GOPROXY=direct` and fast cascade gates (`-skip-race -no-badges`).
 - **[devbackup](docs/DEVBACKUP.md)** - Configure and execute automated backups
 - **[badges](docs/BADGES.md)** - Generate SVG badges for README (test status, coverage, etc.)
 - **[goinstall](docs/GOINSTALL.md)** - Install all devflow commands at once
