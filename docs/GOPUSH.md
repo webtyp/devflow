@@ -14,7 +14,7 @@ gopush 'commit message' [tag]
 - **tag**: Optional. The tag to create. If not provided, it will be auto-generated.
 - **--skip-race** or **-R**: Optional. Skip race detection tests (only applicable to Go projects).
 - **--no-cascade**: Optional. Publish this module only; do not update dependent modules.
-- **--keep-replaces**: Optional. Before it creates a tag, gopush reconciles this module's own `go.mod` and every nested module's (`tests/go.mod`, `stories/go.mod`); a replace pointing inside the repo (`=> ..`) is the repo's own module and stays: a replaced module that is published is required at its tag and the replace dropped; one that is not published refuses the tag. This flag tags anyway, knowing the `go.mod` only builds on this machine.
+- **--keep-replaces**: Optional. Before it creates a tag, gopush reconciles this module's own `go.mod` and every nested module's (`tests/go.mod`, `stories/go.mod`); a replace pointing inside the repo (`=> ..`) is the repo's own module and stays. By default, local replaces pointing to unpublished sibling modules are auto-published first in topological order; `--keep-replaces` skips auto-publishing and tags anyway, knowing the `go.mod` only builds on this machine.
 
 ## Behavior
 
@@ -22,7 +22,11 @@ gopush 'commit message' [tag]
 
 0. **CODEJOB protection**: `gopush` rejects publishing if there is an active `CODEJOB` session in the repo's `.env`, as publishing would move the base branch under the agent.
 1. Verifies `go.mod`
-2. Runs `gotest` (vet, tests, race, coverage, badges)
+2. **Hierarchical local `replace` chain** (when tagging and `--keep-replaces` is not set):
+   - **Pre-flight**: transitively discovers unpublished local `replace` targets across the root `go.mod` and nested submodules (`tests/go.mod`, `stories/go.mod`), aborting before publishing anything if a cycle, missing `go.mod`, or active `CODEJOB` session (`running`) is found.
+   - **Topological publish (leaves → root)**: prints `📋 Publish order: ...`, publishes each unpublished dependency with the root commit message and an auto-generated tag (or pushes an existing unpushed local tag on a clean `HEAD`), waits for availability, and emits one compact summary line per dependency (`📦 <dep> → <tag> ✅`). Any explicit `[tag]` argument applies only to the root module. On mid-chain failure, stops immediately, writes the full output to `/tmp/gopush-gate-<name>.log`, and reports published, failed, and pending modules.
+   - **Reconcile**: drops local `replace`s and pins each dependency to its published version before running `gotest` on the root.
+3. Runs `gotest` (vet, tests, race, coverage, badges)
 3. **Internal submodules sync**: Any submodule inside the repo that depends on the parent module is automatically updated:
    - Ensures a relative `replace` points to the local parent.
    - Bumps the parent requirement to the next tag.
@@ -33,7 +37,7 @@ gopush 'commit message' [tag]
 6. Intelligent push: Pushes to remote (auto-pulls/rebases if remote is ahead).
 6. Automatically installs binaries with version tag (if `cmd/` exists)
 7. Finds dependent modules in search path (default: outermost workspace root containing `*.code-workspace`, or `..` when there is none)
-8. Every module that depends on it, directly or through another dependent, in dependency order: a dependent published in the cascade passes its new version to its own dependents:
+8. **Consolidated cascade**: runs a single `runCascadeWave` pass for all modules published in the chain (root, auto-published `replace` dependencies, and publishable submodules), so shared external dependents receive all bumps in one update. Every module that depends on them, directly or through another dependent, is processed in dependency order:
    - **Guard check**: If the dependent has an active `CODEJOB` session, it is **skipped** (the repo is NOT touched at all: no `go.mod` write, no `go get`, no tests). If it has local `replace`s for OTHER modules (in the root `go.mod` or in a nested one) (unrelated to the ones just published), the bump still lands: `go.mod`/`go.sum` are updated, tested and committed, but **without a tag** and without propagating to further dependents (deps-only) — replaces on unrelated modules are left untouched. Before a deps-only commit, the dependent's last commit is checked out in a temporary worktree (system temp directory, never inside the workspace; relative replaces leaving the repository are made absolute there) with only the new `go.mod`/`go.sum` and `go vet ./...` runs there (root and test submodules): if it does not compile — the bump needs the developer's uncommitted work — nothing is committed, `go.mod`/`go.sum` are restored and the cascade reports `deps only would not compile without the uncommitted changes: <first error>`.
    - If up-to-date and no `replace` to remove, it is **skipped** (repo untouched).
    - Waits for each version before using it; a version that never appears is a failure of that dependent, recorded in the ledger

@@ -8,7 +8,7 @@ Complete Go development automation: project init, testing, versioning, updates, 
 
 - **[gonew](docs/GONEW.md)** - Initialize new Go projects
 - **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage, badges, and security pentest gate (`gotest -pentest`)
-- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: test + push + update dependents; test submodules (`tests/go.mod`) are tidied and committed with the root `go.mod`.
+- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: auto-publishes unpublished local `replace` dependencies in topological order, tests, pushes, and runs a single consolidated cascade for dependents; test submodules (`tests/go.mod`) are tidied and committed with the root `go.mod`.
 - **[devbackup](docs/DEVBACKUP.md)** - Configure and execute automated backups
 - **[badges](docs/BADGES.md)** - Generate SVG badges for README (test status, coverage, etc.)
 - **[goinstall](docs/GOINSTALL.md)** - Install all devflow commands at once
@@ -17,12 +17,6 @@ Complete Go development automation: project init, testing, versioning, updates, 
 ## Configuration
 
 - **[GitHub Auth](docs/GITHUB.md)** - Configure GitHub authentication (OAuth, tokens, multi-account)
-
-## Roadmap
-
-- **[PLAN: bug-fix orchestrator](docs/PLAN.md)** - Master plan coordinating the sub-plans below
-- **[PLAN: gotest stall watchdog](docs/GOTEST_TIMEOUT_PLAN.md)** - Per-test stall detection replacing the per-package timeout budget ([diagram](docs/diagrams/GOTEST_WATCHDOG.md))
-- **[PLAN: gopush same-repo submodules](docs/GOPUSH_SELFDEP_PLAN.md)** - Stop gopush/codejob from re-dirtying a just-published module whose submodules depend on it
 
 ## Installation
 
