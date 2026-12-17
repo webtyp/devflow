@@ -386,7 +386,7 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			return gitmod.PushResult{}, err
 		}
 	}
-	_ = chainPublished // wired into consolidated cascade in stage 4
+	_ = chainPublished // consumed in step 6 below
 
 	// 1.5 A tag is about to be created: go.mod must not carry local replaces of other modules (see go_replaces.go)
 	if !skipTag {
@@ -497,13 +497,30 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		}
 	}
 
-	// 6. Update dependent modules (only if we have a valid tag)
+	// 6. Update dependent modules in a single consolidated wave (only if we have a valid tag)
 	if !skipDependents && createdTag != "" {
-		if err := g.cascade(modulePath, createdTag, searchPath); err != nil {
-			summary = append(summary, fmt.Sprintf("Warning: failed to scan dependents: %v", err))
+		absRoot, _ := filepath.Abs(g.rootDir)
+		roots := map[string]string{modulePath: createdTag}
+		excludeDirs := map[string]bool{absRoot: true}
+		for _, p := range chainPublished {
+			if p.modulePath != "" && p.tag != "" {
+				roots[p.modulePath] = p.tag
+			}
+			if p.dir != "" {
+				excludeDirs[p.dir] = true
+			}
 		}
-		if err := g.cascadeSubmodules(modulePath, createdTag, searchPath); err != nil {
-			summary = append(summary, fmt.Sprintf("Warning: failed to scan submodule dependents: %v", err))
+		for _, sub := range g.publishableSubmodules(modulePath) {
+			if g.hasHeadTag(sub.rel + "/" + createdTag) {
+				roots[sub.modulePath] = createdTag
+			}
+		}
+		report := g.runCascadeWave(roots, excludeDirs, message, searchPath)
+		for _, e := range report.Entries {
+			if roots[e.ModulePath] != "" && e.Status == CascadeStatusFailed {
+				summary = append(summary, fmt.Sprintf("Warning: failed to scan dependents: %s", e.Detail))
+				break
+			}
 		}
 	}
 

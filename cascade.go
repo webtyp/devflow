@@ -55,8 +55,17 @@ func (g *Go) SetCascadeProcessFn(fn CascadeProcessFn) {
 // BuildDependentGraph finds all modules that transitively depend on rootModule.
 // It returns them in topological order.
 func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, error) {
-	// 1. Find all modules in searchPath
-	allModules, err := g.findAllModules(searchPath)
+	absRoot, _ := filepath.Abs(g.rootDir)
+	return g.buildDependentGraphForRoots(
+		map[string]bool{rootModule: true},
+		map[string]bool{absRoot: true},
+		searchPath,
+	)
+}
+
+func (g *Go) buildDependentGraphForRoots(rootModules map[string]bool, excludeDirs map[string]bool, searchPath string) ([]CascadeNode, error) {
+	// 1. Find all modules in searchPath outside excludeDirs
+	allModules, err := g.findAllModulesExcluding(searchPath, excludeDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +76,9 @@ func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, 
 	moduleToDir := make(map[string]string)
 
 	for dir, modPath := range allModules {
+		if rootModules[modPath] {
+			continue
+		}
 		moduleToDir[modPath] = dir
 		deps, err := g.getModuleDependencies(dir)
 		if err != nil {
@@ -75,7 +87,7 @@ func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, 
 		dependsOn[modPath] = deps
 	}
 
-	// 3. Find transitive closure of dependents starting from rootModule
+	// 3. Find transitive closure of dependents starting from rootModules
 	// dependentsOf[A] = [B, C] means B and C depend on A
 	dependentsOf := make(map[string][]string)
 	for mod, deps := range dependsOn {
@@ -92,7 +104,7 @@ func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, 
 			return fmt.Errorf("MaxCascadeDepth exceeded")
 		}
 		for _, dep := range dependentsOf[m] {
-			if !visited[dep] {
+			if !visited[dep] && !rootModules[dep] {
 				visited[dep] = true
 				transitive = append(transitive, dep)
 				if err := collect(dep, depth+1); err != nil {
@@ -103,9 +115,15 @@ func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, 
 		return nil
 	}
 
-	// DO NOT set visited[rootModule] = true because we want to find its dependents
-	if err := collect(rootModule, 0); err != nil {
-		return nil, err
+	rootKeys := make([]string, 0, len(rootModules))
+	for m := range rootModules {
+		rootKeys = append(rootKeys, m)
+	}
+	sort.Strings(rootKeys)
+	for _, m := range rootKeys {
+		if err := collect(m, 0); err != nil {
+			return nil, err
+		}
 	}
 
 	// A dependent's test submodule (a direct child directory with its own go.mod)
@@ -115,12 +133,14 @@ func (g *Go) BuildDependentGraph(rootModule, searchPath string) ([]CascadeNode, 
 	transitive = foldChildSubmodules(transitive, moduleToDir)
 
 	// 4. Topological sort of the transitive set
-	// We only care about dependencies WITHIN the transitive set + rootModule
-	inSet := make(map[string]bool)
+	// We only care about dependencies WITHIN the transitive set + rootModules
+	inSet := make(map[string]bool, len(transitive)+len(rootModules))
 	for _, m := range transitive {
 		inSet[m] = true
 	}
-	inSet[rootModule] = true
+	for m := range rootModules {
+		inSet[m] = true
+	}
 
 	// Build nodes for the sort
 	var nodes []CascadeNode
@@ -214,9 +234,31 @@ func topologicalSort(nodes []CascadeNode) ([]CascadeNode, error) {
 
 // RunCascade executes the topological cascade
 func (g *Go) RunCascade(rootModule, rootVersion, rootCause, searchPath string) CascadeReport {
-	nodes, err := g.BuildDependentGraph(rootModule, searchPath)
+	absRoot, _ := filepath.Abs(g.rootDir)
+	return g.runCascadeWave(
+		map[string]string{rootModule: rootVersion},
+		map[string]bool{absRoot: true},
+		rootCause,
+		searchPath,
+	)
+}
+
+func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool, rootCause, searchPath string) CascadeReport {
+	rootSet := make(map[string]bool, len(roots))
+	rootKeys := make([]string, 0, len(roots))
+	for m := range roots {
+		rootSet[m] = true
+		rootKeys = append(rootKeys, m)
+	}
+	sort.Strings(rootKeys)
+
+	nodes, err := g.buildDependentGraphForRoots(rootSet, excludeDirs, searchPath)
 	if err != nil {
-		return CascadeReport{Entries: []CascadeEntry{{ModulePath: rootModule, Status: CascadeStatusFailed, Detail: err.Error()}}}
+		firstRoot := ""
+		if len(rootKeys) > 0 {
+			firstRoot = rootKeys[0]
+		}
+		return CascadeReport{Entries: []CascadeEntry{{ModulePath: firstRoot, Status: CascadeStatusFailed, Detail: err.Error()}}}
 	}
 
 	if len(nodes) > 0 {
@@ -225,8 +267,10 @@ func (g *Go) RunCascade(rootModule, rootVersion, rootCause, searchPath string) C
 
 	report := CascadeReport{}
 	// publishedVersions tracks what version each module published in this wave
-	publishedVersions := make(map[string]string)
-	publishedVersions[rootModule] = rootVersion
+	publishedVersions := make(map[string]string, len(roots))
+	for m, v := range roots {
+		publishedVersions[m] = v
+	}
 
 	// Use default processor if none set
 	processor := cascadeProcessFn
@@ -317,16 +361,27 @@ func (g *Go) printCascadeReport(report CascadeReport) {
 	g.consoleOutput("--------------------------------------------------")
 }
 
-// findAllModules finds all go.mod files in searchPath
-func (g *Go) findAllModules(searchPath string) (map[string]string, error) {
+// findAllModulesExcluding finds all go.mod files in searchPath outside excludeDirs.
+func (g *Go) findAllModulesExcluding(searchPath string, excludeDirs map[string]bool) (map[string]string, error) {
 	mods, err := modfind.WorkspaceModules(searchPath)
 	if err != nil {
 		return nil, err
 	}
-	absRoot, _ := filepath.Abs(g.rootDir)
+	sep := string(filepath.Separator)
 	modules := make(map[string]string, len(mods))
 	for _, m := range mods {
-		if absDir, _ := filepath.Abs(m.Dir); absDir == absRoot || strings.HasPrefix(absDir, absRoot+string(filepath.Separator)) {
+		absDir, _ := filepath.Abs(m.Dir)
+		excluded := false
+		for exDir := range excludeDirs {
+			if exDir == "" {
+				continue
+			}
+			if absDir == exDir || strings.HasPrefix(absDir, exDir+sep) {
+				excluded = true
+				break
+			}
+		}
+		if excluded {
 			continue
 		}
 		modules[m.Dir] = m.Path
