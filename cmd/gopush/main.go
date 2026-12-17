@@ -12,24 +12,25 @@ import (
 func main() {
 	devflow.MaybeRunStyleTool()
 	usage := func() {
-		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: test + git push + update dependents
+		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: auto-publish local replace chain + test + git push + consolidated cascade
 
 Usage:
     gopush 'commit message' [tag]
 
 Arguments:
-    message    Commit message (required)
-    tag        Tag name (optional, auto-generated if not provided)
+    message    Commit message (required; reused for unpublished local replace dependencies)
+    tag        Tag name for the current module (optional, auto-generated if not provided;
+               unpublished replace dependencies always auto-generate their own tag)
 
 Examples:
     gopush 'feat: new feature'
     gopush 'fix: bug' 'v1.2.3'
 
 Flags:
-    --no-cascade   Publish this module only; do not update dependent modules
-    --cascade-only Publish nothing; update dependents to the version already tagged at HEAD
-                   (recovers a cascade that did not run). No message needed.
-    --keep-replaces   Tag even if go.mod replaces a module that is not published
+    --no-cascade      Publish this module (and its replace chain) only; skip dependent cascade
+    --cascade-only    Publish nothing; update dependents to the version already tagged at HEAD
+                      (recovers a cascade that did not run). No message needed.
+    --keep-replaces   Skip auto-publishing unpublished local replaces and tag with them in place
 
 `)
 	}
