@@ -29,6 +29,7 @@ type Go struct {
 	sumdb                 gitmod.SumDBClient
 	cascadeLedger         string
 	isCascadeDependent    bool
+	isChainDependency     bool
 	keepReplaces          bool // publish with a local replace of an unpublished module (gopush --keep-replaces)
 }
 
@@ -309,22 +310,32 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		return gitmod.PushResult{Summary: "Nothing to push"}, nil
 	}
 	if !hasPending && g.headTagged() {
-		ht := g.headTag()
-		modPath, _ := g.GetModulePath()
-		if len(g.missingSubmoduleTags(modPath, ht)) == 0 {
-			return gitmod.PushResult{Summary: "Nothing to push"}, nil
-		}
-		created, err := g.publishSubmoduleTags(modPath, ht)
-		if err != nil {
-			return gitmod.PushResult{}, err
-		}
-		if !skipDependents {
-			if err := g.cascadeSubmodules(modPath, ht, searchPath); err != nil {
-				summary = append(summary, fmt.Sprintf("Warning: failed to scan submodule dependents: %v", err))
+		hasUnpublishedChain := false
+		if !skipTag && !g.keepReplaces && !g.isChainDependency && g.ModExists() {
+			nodes, err := buildUnpublishedReplaceGraph(g.rootDir)
+			if err != nil {
+				return gitmod.PushResult{}, err
 			}
+			hasUnpublishedChain = len(nodes) > 0
 		}
-		summary = append(summary, "✅ Submodule tags: "+strings.Join(created, ", "))
-		return gitmod.PushResult{Summary: strings.Join(summary, ", "), Tag: ht}, nil
+		if !hasUnpublishedChain {
+			ht := g.headTag()
+			modPath, _ := g.GetModulePath()
+			if len(g.missingSubmoduleTags(modPath, ht)) == 0 {
+				return gitmod.PushResult{Summary: "Nothing to push"}, nil
+			}
+			created, err := g.publishSubmoduleTags(modPath, ht)
+			if err != nil {
+				return gitmod.PushResult{}, err
+			}
+			if !skipDependents {
+				if err := g.cascadeSubmodules(modPath, ht, searchPath); err != nil {
+					summary = append(summary, fmt.Sprintf("Warning: failed to scan submodule dependents: %v", err))
+				}
+			}
+			summary = append(summary, "✅ Submodule tags: "+strings.Join(created, ", "))
+			return gitmod.PushResult{Summary: strings.Join(summary, ", "), Tag: ht}, nil
+		}
 	}
 
 	// UNIVERSAL: If not a Go project, skip Go-specific steps
@@ -365,6 +376,17 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			return gitmod.PushResult{}, fmt.Errorf("go mod verify failed: %w", err)
 		}
 	}
+
+	// 1.4 Auto-publish unpublished local replace dependencies in topological order
+	var chainPublished []publishedModule
+	if !skipTag && !g.keepReplaces && !g.isChainDependency {
+		var err error
+		chainPublished, err = g.publishReplaceChain(message, skipTests, skipRace, skipVerify, searchPath)
+		if err != nil {
+			return gitmod.PushResult{}, err
+		}
+	}
+	_ = chainPublished // wired into consolidated cascade in stage 4
 
 	// 1.5 A tag is about to be created: go.mod must not carry local replaces of other modules (see go_replaces.go)
 	if !skipTag {

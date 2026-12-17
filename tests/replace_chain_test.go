@@ -46,9 +46,9 @@ func initChainRepo(t *testing.T, root, name, modPath, goModBody, initialTag stri
 	runGit(dir, "remote", "add", "origin", remote)
 	if initialTag != "" {
 		runGit(dir, "tag", initialTag)
-		runGit(dir, "push", "origin", "main", "--tags")
+		runGit(dir, "push", "-u", "origin", "main", "--tags")
 	} else {
-		runGit(dir, "push", "origin", "main")
+		runGit(dir, "push", "-u", "origin", "main")
 	}
 	return dir, remote
 }
@@ -272,7 +272,17 @@ func TestReplaceChain_ExplicitTagAppliesOnlyToRoot(t *testing.T) {
 func TestReplaceChain_UnpushedLocalTagPushesWithoutNewCommit(t *testing.T) {
 	root := t.TempDir()
 	lib, libRemote := initChainRepo(t, root, "lib", "github.com/test/lib", "", "v0.1.0")
-	// Create a local tag v0.1.1 on lib HEAD without pushing it to origin
+	// Add a commit and a local tag v0.1.1 on lib HEAD without pushing it to origin
+	_ = os.WriteFile(filepath.Join(lib, "next.go"), []byte("package lib\n"), 0o644)
+	if out, err := exec.Command("git", "-C", lib, "add", ".").CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", lib, "commit", "-m", "next").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", lib, "push", "origin", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git push main: %v\n%s", err, out)
+	}
 	if out, err := exec.Command("git", "-C", lib, "tag", "v0.1.1").CombinedOutput(); err != nil {
 		t.Fatalf("git tag: %v\n%s", err, out)
 	}
@@ -337,7 +347,7 @@ func TestReplaceChain_ActiveSessionAbortsBeforePublishing(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(layout, "change.go"), []byte("package layout\n"), 0o644)
 	docsDir := filepath.Join(layout, "docs")
 	_ = os.MkdirAll(docsDir, 0o755)
-	_ = os.WriteFile(filepath.Join(docsDir, "PLAN.md"), []byte("---\nSTATUS: running\n---\n# Active\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(docsDir, "PLAN.md"), []byte("---\nPLAN: feat: active\nSTATUS: running\n---\n# Active\n"), 0o644)
 
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
