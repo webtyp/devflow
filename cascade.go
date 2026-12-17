@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	gitmod "webtyp.com/git"
 
 	"webtyp.com/modfind"
@@ -166,17 +167,15 @@ func (g *Go) buildDependentGraphForRoots(rootModules map[string]bool, excludeDir
 	return sorted, nil
 }
 
-func topologicalSort(nodes []CascadeNode) ([]CascadeNode, error) {
-	nodeMap := make(map[string]CascadeNode)
+func topologicalLevels(nodes []CascadeNode) ([][]CascadeNode, error) {
+	nodeMap := make(map[string]CascadeNode, len(nodes))
 	for _, n := range nodes {
 		nodeMap[n.ModulePath] = n
 	}
 
-	// Calculate in-degrees (within the subgraph)
-	inDegree := make(map[string]int)
+	inDegree := make(map[string]int, len(nodes))
 	for _, n := range nodes {
 		for _, dep := range n.DependsOn {
-			// We only care about dependencies that are also in our nodes list
 			if _, ok := nodeMap[dep]; ok {
 				inDegree[n.ModulePath]++
 			}
@@ -189,46 +188,54 @@ func topologicalSort(nodes []CascadeNode) ([]CascadeNode, error) {
 			queue = append(queue, n.ModulePath)
 		}
 	}
-
-	// Sort initial queue for determinism
 	sort.Strings(queue)
 
-	var result []CascadeNode
+	var levels [][]CascadeNode
+	emitted := 0
 	for len(queue) > 0 {
-		u := queue[0]
-		queue = queue[1:]
+		level := make([]CascadeNode, 0, len(queue))
+		var nextQueue []string
+		for _, u := range queue {
+			level = append(level, nodeMap[u])
+			emitted++
 
-		result = append(result, nodeMap[u])
-
-		// For all nodes v such that there is an edge u -> v
-		// In our graph, if v depends on u, then u -> v
-		for _, v := range nodes {
-			isDependent := false
-			for _, d := range v.DependsOn {
-				if d == u {
-					isDependent = true
-					break
+			for _, v := range nodes {
+				isDependent := false
+				for _, d := range v.DependsOn {
+					if d == u {
+						isDependent = true
+						break
+					}
 				}
-			}
-
-			if isDependent {
-				inDegree[v.ModulePath]--
-				if inDegree[v.ModulePath] == 0 {
-					// Insert into queue while maintaining sort for determinism
-					idx := sort.SearchStrings(queue, v.ModulePath)
-					queue = append(queue, "")
-					copy(queue[idx+1:], queue[idx:])
-					queue[idx] = v.ModulePath
+				if isDependent {
+					inDegree[v.ModulePath]--
+					if inDegree[v.ModulePath] == 0 {
+						nextQueue = append(nextQueue, v.ModulePath)
+					}
 				}
 			}
 		}
+		sort.Strings(nextQueue)
+		levels = append(levels, level)
+		queue = nextQueue
 	}
 
-	if len(result) != len(nodes) {
-		// Cycle detected or logic error
+	if emitted != len(nodes) {
 		return nil, fmt.Errorf("cycle detected in dependency graph")
 	}
 
+	return levels, nil
+}
+
+func topologicalSort(nodes []CascadeNode) ([]CascadeNode, error) {
+	levels, err := topologicalLevels(nodes)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]CascadeNode, 0, len(nodes))
+	for _, level := range levels {
+		result = append(result, level...)
+	}
 	return result, nil
 }
 
@@ -261,6 +268,15 @@ func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool
 		return CascadeReport{Entries: []CascadeEntry{{ModulePath: firstRoot, Status: CascadeStatusFailed, Detail: err.Error()}}}
 	}
 
+	levels, err := topologicalLevels(nodes)
+	if err != nil {
+		firstRoot := ""
+		if len(rootKeys) > 0 {
+			firstRoot = rootKeys[0]
+		}
+		return CascadeReport{Entries: []CascadeEntry{{ModulePath: firstRoot, Status: CascadeStatusFailed, Detail: err.Error()}}}
+	}
+
 	if len(nodes) > 0 {
 		g.consoleOutput(fmt.Sprintf("🚀 Cascade: %d modules in dependency order", len(nodes)))
 	}
@@ -278,42 +294,65 @@ func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool
 		processor = g.defaultCascadeProcessor
 	}
 
-	for _, node := range nodes {
-		// Collect bumps available for this node
-		var bumps []gitmod.DepBump
-		for _, dep := range node.DependsOn {
-			if ver, ok := publishedVersions[dep]; ok && ver != "" {
-				bumps = append(bumps, gitmod.DepBump{ModulePath: dep, NewVersion: ver})
-			}
+	workers := GoTestHostSlots()
+	var mu sync.Mutex
+
+	for _, level := range levels {
+		levelEntries := make([]CascadeEntry, len(level))
+		sem := make(chan struct{}, min(len(level), workers))
+		var wg sync.WaitGroup
+
+		for idx, node := range level {
+			wg.Add(1)
+			go func(idx int, node CascadeNode) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+
+				mu.Lock()
+				var bumps []gitmod.DepBump
+				for _, dep := range node.DependsOn {
+					if ver, ok := publishedVersions[dep]; ok && ver != "" {
+						bumps = append(bumps, gitmod.DepBump{ModulePath: dep, NewVersion: ver})
+					}
+				}
+				mu.Unlock()
+
+				if len(bumps) == 0 {
+					levelEntries[idx] = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusSkipped, Detail: "no upstream bumps"}
+					return
+				}
+
+				outcome, err := processor(node, bumps, rootCause)
+
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					levelEntries[idx] = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusFailed, Detail: err.Error()}
+					g.recordCascadeFailuresForNode(node, bumps, err)
+					return
+				}
+
+				if outcome.Status == CascadeStatusPublished || outcome.Reason == "already up-to-date" {
+					g.clearCascadeFailuresForNode(node, bumps)
+				}
+
+				detail := outcome.Reason
+				if outcome.Status == CascadeStatusPublished {
+					detail = outcome.Version
+					publishedVersions[node.ModulePath] = outcome.Version
+				}
+
+				levelEntries[idx] = CascadeEntry{
+					ModulePath: node.ModulePath,
+					Status:     outcome.Status,
+					Detail:     detail,
+				}
+			}(idx, node)
 		}
 
-		if len(bumps) == 0 {
-			report.Entries = append(report.Entries, CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusSkipped, Detail: "no upstream bumps"})
-			continue
-		}
-
-		outcome, err := processor(node, bumps, rootCause)
-		if err != nil {
-			report.Entries = append(report.Entries, CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusFailed, Detail: err.Error()})
-			g.recordCascadeFailuresForNode(node, bumps, err)
-			continue
-		}
-
-		if outcome.Status == CascadeStatusPublished || outcome.Reason == "already up-to-date" {
-			g.clearCascadeFailuresForNode(node, bumps)
-		}
-
-		detail := outcome.Reason
-		if outcome.Status == CascadeStatusPublished {
-			detail = outcome.Version
-			publishedVersions[node.ModulePath] = outcome.Version
-		}
-
-		report.Entries = append(report.Entries, CascadeEntry{
-			ModulePath: node.ModulePath,
-			Status:     outcome.Status,
-			Detail:     detail,
-		})
+		wg.Wait()
+		report.Entries = append(report.Entries, levelEntries...)
 	}
 
 	g.printCascadeReport(report)

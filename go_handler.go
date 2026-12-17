@@ -216,7 +216,16 @@ func (g *Go) resolveCleanTag(modulePath, candidate string) (string, error) {
 
 // SetConsoleOutput sets the function for console output (used by ConsoleFilter)
 func (g *Go) SetConsoleOutput(fn func(string)) {
-	g.consoleOutput = fn
+	if fn == nil {
+		g.consoleOutput = nil
+		return
+	}
+	var mu sync.Mutex
+	g.consoleOutput = func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		fn(s)
+	}
 }
 
 // SetPublishObjectors replaces the extra publish objectors.
