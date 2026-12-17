@@ -40,6 +40,10 @@ func TestSides_ThreePlacesReportNothing(t *testing.T) {
 		// the one place a wasm tag belongs: a Web Worker's main picks its compiler (sitec.WorkerRuntime)
 		"webworker/main.go":            "//go:build wasm && tinygo\n\npackage main\n",
 		"web/webworkers/model/main.go": "//go:build wasm && !tinygo\n\npackage main\n",
+		"web/server/main.go":           "package main\n\nimport _ \"example.com/lib/backend\"\n",
+		"web/edge/main.go":             "package main\n\nimport _ \"example.com/lib/backend\"\n",
+		"migrate/main.go":              "package main\n\nimport _ \"example.com/lib/backend\"\n",
+		"migrate/pastdb/plan.go":       "package pastdb\n\nimport _ \"example.com/lib/backend\"\n",
 	})
 
 	report, err := devflow.CheckSides(dir)

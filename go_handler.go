@@ -386,7 +386,6 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			return gitmod.PushResult{}, err
 		}
 	}
-	_ = chainPublished // consumed in step 6 below
 
 	// 1.5 A tag is about to be created: go.mod must not carry local replaces of other modules (see go_replaces.go)
 	if !skipTag {
@@ -457,14 +456,15 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			}
 		}
 
-		// Phase 2: Append shortstat to commit message
+		// Phase 2: Append shortstat to commit message (keep clean message for cascade rootCause)
+		commitMessage := message
 		if g.git != nil {
 			if stat, err := g.git.DiffShortStat(); err == nil && stat != "" {
-				message = message + "\n\n" + stat
+				commitMessage = message + "\n\n" + stat
 			}
 		}
 
-		pushResult, err = g.git.Push(message, resolvedTag)
+		pushResult, err = g.git.Push(commitMessage, resolvedTag)
 		if err != nil {
 			return gitmod.PushResult{}, fmt.Errorf("push workflow failed: %w", err)
 		}

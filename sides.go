@@ -164,6 +164,12 @@ func markedBuildAssetsDirs(rootDir string, fset *token.FileSet) map[string]bool 
 
 // sideOf answers backend, frontend or "" (shared) for a directory relative to the module root.
 func sideOf(relDir string) string {
+	// the server and edge mains and the migration binary are server code: they import backend/ (project-layout)
+	if relDir == "migrate" || strings.HasPrefix(relDir, "migrate/") ||
+		relDir == "web/server" || strings.HasPrefix(relDir, "web/server/") ||
+		relDir == "web/edge" || strings.HasPrefix(relDir, "web/edge/") {
+		return backendFolder
+	}
 	if hasElement(relDir, backendFolder) {
 		return backendFolder
 	}

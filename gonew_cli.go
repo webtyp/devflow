@@ -29,6 +29,11 @@ Examples:
   gonew my-lib "Go library" --owner webtyp -visibility=private
   gonew my-tool "CLI tool" --owner webtyp -local-only
   gonew add-remote ./my-project --owner webtyp -visibility=public
+
+After creating, renaming or deleting a webtyp library:
+  add it to (or update, or remove it from) the framework map in the same change:
+  webtyp/devskills/skills/framework-map/SKILL.md (its domain row) and the skill of
+  that domain (table and diagram), then run the devskills sync.
 `
 }
 
