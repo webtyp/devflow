@@ -416,3 +416,21 @@ func TestConsoleFilter_LastLineWithoutNewlineIsFlushedOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestConsoleFilter_DeduplicatesAcrossTimestampsAndSkipsGoWarnings(t *testing.T) {
+	var output []string
+	cf := devflow.NewConsoleFilter(func(s string) { output = append(output, s) })
+	cf.Add("2026/12/17 01:25:47 ERROR: unhandled node event *dom.EventTopLayerElementsUpdated\n")
+	cf.Add("2026/12/17 01:25:47 ERROR: unhandled node event *dom.EventTopLayerElementsUpdated\n")
+	cf.Add("2026/12/17 01:25:48 ERROR: unhandled node event *dom.EventTopLayerElementsUpdated\n")
+	cf.Add("warning: no packages being tested depend on matches for pattern -coverpkg=webtyp.com/layout/...\n")
+	cf.Add("testing: warning: no tests to run\n")
+	cf.Flush()
+
+	if len(output) != 1 {
+		t.Fatalf("expected 1 deduplicated line, got %d:\n%s", len(output), strings.Join(output, "\n"))
+	}
+	if !strings.Contains(output[0], "(×3)") {
+		t.Errorf("expected count (×3), got %q", output[0])
+	}
+}

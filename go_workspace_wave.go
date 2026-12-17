@@ -25,10 +25,10 @@ func gitRepoTopLevel(dir string) (string, bool) {
 	return filepath.Clean(trimmed), true
 }
 
-func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]CascadeNode, skippedActive []string, err error) {
+func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]CascadeNode, skippedActive []string, skippedBroken []string, err error) {
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	absRoot = filepath.Clean(absRoot)
 
@@ -36,7 +36,7 @@ func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]C
 	if searchPath != "" {
 		mods, err := modfind.WorkspaceModules(searchPath)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for _, m := range mods {
 			cleanDir := filepath.Clean(m.Dir)
@@ -74,7 +74,11 @@ func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]C
 
 		replaces, err := directExternalReplaces(repoDir)
 		if err != nil {
-			return nil, nil, err
+			if repoDir == absRoot {
+				return nil, nil, nil, err
+			}
+			skippedBroken = append(skippedBroken, fmt.Sprintf("%s (%v)", dependentDisplayName(repoDir), err))
+			continue
 		}
 		_, why := publishedTag(repoDir)
 		if why == "" && len(replaces) == 0 {
@@ -86,10 +90,19 @@ func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]C
 			continue
 		}
 
+		brokenReplace := ""
 		for _, e := range replaces {
 			if _, statErr := os.Stat(filepath.Join(e.LocalPath, "go.mod")); statErr != nil {
-				return nil, nil, fmt.Errorf("%s: %s => %s", errReplaceTargetMissing, e.ModulePath, e.LocalPath)
+				if repoDir == absRoot {
+					return nil, nil, nil, fmt.Errorf("%s: %s => %s", errReplaceTargetMissing, e.ModulePath, e.LocalPath)
+				}
+				brokenReplace = fmt.Sprintf("%s: %s => %s", errReplaceTargetMissing, e.ModulePath, e.LocalPath)
+				break
 			}
+		}
+		if brokenReplace != "" {
+			skippedBroken = append(skippedBroken, fmt.Sprintf("%s (%s)", dependentDisplayName(repoDir), brokenReplace))
+			continue
 		}
 
 		waveNodes[modPath] = CascadeNode{
@@ -99,7 +112,7 @@ func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]C
 	}
 
 	if len(waveNodes) == 0 {
-		return nil, skippedActive, nil
+		return nil, skippedActive, skippedBroken, nil
 	}
 
 	nodes := make([]CascadeNode, 0, len(waveNodes))
@@ -134,9 +147,9 @@ func (g *Go) buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]C
 
 	levels, err = topologicalLevels(nodes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", errReplaceCyclePrefix, err)
+		return nil, nil, nil, fmt.Errorf("%s: %w", errReplaceCyclePrefix, err)
 	}
-	return levels, skippedActive, nil
+	return levels, skippedActive, skippedBroken, nil
 }
 
 type waveNodeResult struct {
@@ -148,13 +161,16 @@ type waveNodeResult struct {
 }
 
 func (g *Go) publishWorkspaceWave(message string, skipTests, skipRace, skipVerify bool, searchPath string) (published []publishedModule, failed []string, blocked []string, rootTag string, err error) {
-	levels, skippedActive, err := g.buildWorkspacePublishWave(g.rootDir, searchPath)
+	levels, skippedActive, skippedBroken, err := g.buildWorkspacePublishWave(g.rootDir, searchPath)
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
 
 	for _, name := range skippedActive {
 		g.consoleOutput(fmt.Sprintf("⏭ %s (codejob session active)", name))
+	}
+	for _, entry := range skippedBroken {
+		g.consoleOutput(fmt.Sprintf("⏭ %s", entry))
 	}
 
 	total := 0
@@ -193,10 +209,18 @@ func (g *Go) publishWorkspaceWave(message string, skipTests, skipRace, skipVerif
 				defer func() { <-sem }()
 
 				depName := dependentDisplayName(node.Dir)
+				replaces, _ := directExternalReplaces(node.Dir)
+				replaceSet := make(map[string]bool, len(replaces))
+				for _, r := range replaces {
+					replaceSet[r.ModulePath] = true
+				}
 
 				mu.Lock()
 				var failedDep string
 				for _, dep := range node.DependsOn {
+					if !replaceSet[dep] {
+						continue
+					}
 					if _, bad := failedByMod[dep]; bad {
 						failedDep = dep
 						break
@@ -254,7 +278,7 @@ func (g *Go) publishWorkspaceWave(message string, skipTests, skipRace, skipVerif
 				var tag string
 				hasPending, _ := depGit.HasPendingChanges()
 				existingTag := depHandler.headTag()
-				if !hasPending && existingTag != "" {
+				if !hasPending && existingTag != "" && len(replaces) == 0 {
 					if _, pushErr := depGit.PushWithTags(existingTag); pushErr != nil {
 						logContent := captured.String() + "\n" + pushErr.Error()
 						logPath := writeGateLog(depName, logContent)

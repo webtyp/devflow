@@ -141,3 +141,31 @@ func TestWorkspaceWave_SkipsReTestingUnchangedFailedGate(t *testing.T) {
 		t.Errorf("expected 3rd run after edit to re-run vet (vetCalls=2); got %d", got)
 	}
 }
+
+func TestWorkspaceWave_SkipsUnrelatedRepoWithBrokenReplace(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	app, appRemote := initChainRepo(t, root, "app", "github.com/test/app", "", "v0.1.0")
+	initChainRepo(t, root, "broken", "github.com/test/broken",
+		"module github.com/test/broken\n\ngo 1.20\n\nrequire github.com/test/missing v0.1.0\n\nreplace github.com/test/missing => ../does-not-exist\n", "v0.1.0")
+
+	_ = os.WriteFile(filepath.Join(app, "edit.go"), []byte("package app\n"), 0o644)
+
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g, lines := newRealGoForDir(t, app)
+	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
+		return devflow.CascadeOutcome{Status: devflow.CascadeStatusSkipped}, nil
+	})
+	defer g.SetCascadeProcessFn(nil)
+
+	if _, err := g.Push("feat: skip broken", "", true, true, false, true, false, false, root); err != nil {
+		t.Fatalf("Push failed: %v", err)
+	}
+	if !strings.Contains(remoteTags(t, appRemote), "v0.1.1") {
+		t.Errorf("app must publish v0.1.1; got %s", remoteTags(t, appRemote))
+	}
+	if !strings.Contains(strings.Join(*lines, "\n"), "broken") {
+		t.Errorf("expected console output to mention skipped broken repo; got:\n%s", strings.Join(*lines, "\n"))
+	}
+}

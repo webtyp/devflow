@@ -89,6 +89,8 @@ func (cf *ConsoleFilter) addLine(line string) {
 
 	// Skip noise
 	if strings.HasPrefix(line, "go: warning:") ||
+		strings.HasPrefix(line, "warning: no packages being tested depend on matches for pattern") ||
+		strings.Contains(line, "testing: warning: no tests to run") ||
 		strings.HasPrefix(line, "package ") ||
 		strings.HasPrefix(line, "ok\t") ||
 		strings.HasPrefix(line, "ok  \t") ||
@@ -265,8 +267,9 @@ func (cf *ConsoleFilter) Flush() {
 	i := 0
 	for i < len(cf.buffer) {
 		line := cf.buffer[i]
+		norm := stripLogTimestamp(line)
 		count := 1
-		for i+count < len(cf.buffer) && cf.buffer[i+count] == line {
+		for i+count < len(cf.buffer) && stripLogTimestamp(cf.buffer[i+count]) == norm {
 			count++
 		}
 		if count > 1 {
@@ -277,4 +280,20 @@ func (cf *ConsoleFilter) Flush() {
 		i += count
 	}
 	cf.buffer = nil
+}
+
+// stripLogTimestamp removes a leading Go stdlib log timestamp ("YYYY/MM/DD HH:MM:SS ")
+// so consecutive identical messages across a second boundary still deduplicate.
+func stripLogTimestamp(s string) string {
+	if len(s) >= 20 &&
+		s[4] == '/' && s[7] == '/' && s[10] == ' ' &&
+		s[13] == ':' && s[16] == ':' && s[19] == ' ' {
+		for _, idx := range []int{0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18} {
+			if s[idx] < '0' || s[idx] > '9' {
+				return s
+			}
+		}
+		return s[20:]
+	}
+	return s
 }

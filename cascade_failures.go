@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	wpath "webtyp.com/filepath"
 	gitmod "webtyp.com/git"
 )
 
@@ -228,6 +229,15 @@ func (g *Go) printBehindCascadeFailuresForDir(targetDir string) {
 	var kept []CascadeFailure
 	modified := false
 
+	type behindItem struct {
+		dep     string
+		current string
+		target  string
+		date    string
+		reason  string
+	}
+	var behind []behindItem
+
 	for _, e := range entries {
 		eDir, _ := filepath.Abs(e.Dir)
 		if filepath.Clean(eDir) != filepath.Clean(absTargetDir) {
@@ -248,15 +258,54 @@ func (g *Go) printBehindCascadeFailuresForDir(targetDir string) {
 		if currentVer == "" {
 			currentVer = "unknown"
 		}
-		if g.consoleOutput != nil {
-			g.consoleOutput(fmt.Sprintf("⚠️ behind: %s %s → %s failed the cascade on %s: %s",
-				e.Dependency, currentVer, e.Version, e.Date, e.Reason))
-		}
+		behind = append(behind, behindItem{
+			dep:     e.Dependency,
+			current: currentVer,
+			target:  e.Version,
+			date:    e.Date,
+			reason:  compactBehindReason(e.Reason, absTargetDir),
+		})
 	}
 
 	if modified {
 		_ = saveCascadeFailuresTo(p, kept)
 	}
+
+	if len(behind) == 0 || g.consoleOutput == nil {
+		return
+	}
+
+	if len(behind) == 1 {
+		b := behind[0]
+		g.consoleOutput(fmt.Sprintf("⚠️ behind: %s %s → %s (%s: %s)", b.dep, b.current, b.target, b.date, b.reason))
+		return
+	}
+
+	var deps []string
+	seenReason := make(map[string]bool)
+	var reasons []string
+	for _, b := range behind {
+		deps = append(deps, fmt.Sprintf("%s %s→%s", b.dep, b.current, b.target))
+		if b.reason != "" && !seenReason[b.reason] {
+			seenReason[b.reason] = true
+			reasons = append(reasons, b.reason)
+		}
+	}
+	g.consoleOutput(fmt.Sprintf("⚠️ behind (%s): %s (%s)",
+		wpath.Tilde(absTargetDir), strings.Join(deps, ", "), strings.Join(reasons, "; ")))
+}
+
+func compactBehindReason(reason, dir string) string {
+	r := reason
+	if dir != "" {
+		r = strings.ReplaceAll(r, "command failed in "+dir+": ", "")
+		r = strings.ReplaceAll(r, dir, wpath.Tilde(dir))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		r = strings.ReplaceAll(r, home+"/", "~/")
+		r = strings.ReplaceAll(r, home, "~")
+	}
+	return strings.TrimSpace(r)
 }
 
 // printAllBehindCascadeFailures prints open cascade failure entries across all repos.
@@ -295,8 +344,16 @@ func (g *Go) printAllBehindCascadeFailures() {
 
 	if g.consoleOutput != nil {
 		g.consoleOutput("Behind after failed cascades:")
+		var modOrder []string
+		byMod := make(map[string][]string)
 		for _, e := range kept {
-			g.consoleOutput(fmt.Sprintf("  %s needs %s@%s", e.Module, e.Dependency, e.Version))
+			if _, ok := byMod[e.Module]; !ok {
+				modOrder = append(modOrder, e.Module)
+			}
+			byMod[e.Module] = append(byMod[e.Module], fmt.Sprintf("%s@%s", e.Dependency, e.Version))
+		}
+		for _, mod := range modOrder {
+			g.consoleOutput(fmt.Sprintf("  %s needs %s", mod, strings.Join(byMod[mod], ", ")))
 		}
 	}
 }

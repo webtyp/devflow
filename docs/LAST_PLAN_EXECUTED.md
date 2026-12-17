@@ -1,16 +1,16 @@
-# Plan: Publicación automática en orden jerárquico de `replace` locales
+# Plan: Publicación en ola paralela del workspace y cascada rápida
 
 > Read AGENTS.md at the repo root before any change.
 > **Finish by yourself:** implement every stage in order, commit after each stage, and never pause to ask permission or report progress. When the delivery check passes, commit and finish; if stuck for 30 minutes, stop and report every failing command and error. Never run `git reset`, `git restore`, `git checkout -- <file>` or `git stash` on your own work. Never write hashes or lines by hand in `go.mod` / `go.sum` (only `go get` and `go mod tidy` write them).
 
 ## Objetivo
 
-Cuando un desarrollador o agente ejecuta la publicación sobre un módulo cuyo `go.mod` (o el de un submódulo como `tests/go.mod` o `stories/go.mod`) contiene `replace` locales hacia módulos sin publicar, la herramienta debe:
+Reducir el tiempo de publicación multi-repo en `webtyp/devflow` de >40–60 minutos a ~5–8 minutos eliminando trabajo redundante, sin añadir flags CLI:
 
-1. Descubrir transitivamente todos los módulos locales reemplazados sin publicar (desde el módulo actual hacia sus dependencias).
-2. Validar pre-flight toda la cadena antes de publicar nada (sin ciclos, directorios y `go.mod` válidos, ninguna sesión activa `PhaseRunning`).
-3. Publicar la cadena en orden topológico (hojas primero → raíz al final), con **salida compacta** (una línea resumen por módulo; log detallado en `/tmp/gopush-gate-<name>.log` solo si falla) para minimizar el consumo de tokens de los agentes.
-4. Ejecutar **una única cascada consolidada al final** con todos los módulos publicados en la cadena, evitando re-testear y re-tagear dependientes externos compartidos.
+1. **Una sola forma por defecto (`gopush 'msg'`):** publicar todos los repos sin publicar del workspace en una sola ola ordenada por niveles topológicos (`topologicalLevels`), seguida de **una única cascada consolidada al final** (en vez de N cascadas repetidas). `--no-cascade` o un `[tag]` explícito mantienen el alcance acotado al repo actual (y sus `replace` locales).
+2. **Paralelismo automático por niveles topológicos:** ejecutar cada capa independiente en paralelo usando `GoTestHostSlots()` (ya existente en `gotest_queue.go` sobre `webtyp.com/device`, según CPU y RAM disponibles de la máquina). Sin flags `--jobs`.
+3. **Gate rápido en cascada:** en `UpdateDependentModule` (dependientes que solo reciben un bump de `go.mod`), quitar `-no-cache` (Go invalida automáticamente solo los paquetes afectados) y pasar `-skip-race -no-badges`. Los repos realmente editados en la ola siguen corriendo `gotest` completo con `-race` y badges.
+4. **Cero esperas muertas en proxy:** usar `GOPROXY=direct` en `WaitForVersionAvailable` y `go get`, y cachear `verifiedVersions` por ola para verificar cada `module@tag` una sola vez.
 
 ---
 
@@ -27,115 +27,96 @@ export PATH="$PATH:$(go env GOPATH)/bin"
 
 ## Ecosystem search
 
-Se buscó en `webtyp/*` y `veltylabs/*` soporte de descubrimiento de módulos y orden topológico:
-- `webtyp.com/modfind` (`WorkspaceModules`, `WorkspaceRoot`): ya se usa en `devflow` para descubrir módulos del workspace (**reuse**).
-- `webtyp.com/devflow` (`cascade.go:topologicalSort`, `go_replaces.go:publishedTag`, `GoModHandler.GetReplacePaths`, `go_handler.go:writeGateLog`, `CodejobPhaseOf`): toda la mecánica de grafo topológico, inspección de `replace`, estado de publicación git y logs de fallo ya existe aquí (**reuse / extend**).
-- `webtyp.com/dataimport` tiene un orden topológico específico de pasos de importación de datos; no aplica al grafo de módulos Go.
-- Ningún otro repositorio necesita cambios; esta responsabilidad pertenece por completo a `webtyp/devflow`.
+Se buscó en `webtyp/*` y `veltylabs/*`:
+- `webtyp.com/device` (`v0.1.3`, ya en `devflow/go.mod`): `device.Detect()` y `Profile.Slots(memPerSlotGB, cpusPerSlot)` miden CPUs lógicas y RAM disponible del host (**reuse**).
+- `webtyp.com/devflow` (`gotest_queue.go:GoTestHostSlots`, `cascade.go:topologicalSort`/`runCascadeWave`, `go_replaces_chain.go`, `go_mod.go:WaitForVersionAvailable`): `GoTestHostSlots()` ya encapsula `device.Detect()` con límites seguros `[1, 4]` (**reuse**).
+- `webtyp.com/modfind` (`WorkspaceModules`, `WorkspaceRoot`): ya se usa en `devflow` para descubrir todos los módulos del workspace (**reuse**).
+- Ningún otro repositorio necesita cambios; toda la mejora vive en `webtyp/devflow`.
 
 ---
 
 ## Design gate
 
 ### 1. Prior art
-- **cargo-release** ([docs/reference.md](https://github.com/crate-ci/cargo-release/blob/main/docs/reference.md)): resuelve el DAG de dependencias locales del workspace y publica automáticamente en orden topológico (hojas primero), reemplazando rutas locales por versiones publicadas antes de publicar cada consumidor.
-- **pnpm publish -r** ([pnpm.io/cli/publish](https://pnpm.io/cli/publish)): publica paquetes del workspace en orden topológico por defecto y convierte referencias `workspace:*` a versiones concretas.
-- **Lerna publish** ([lerna/commands/publish](https://github.com/lerna/lerna/tree/main/libs/commands/publish)): ordena paquetes topológicamente por defecto antes de publicar sin requerir flags manuales.
-- **Por qué difiere `webtyp/devflow`:** en Go multi-repo no existe un único manifest de workspace que liste todos los repos a publicar; los repos viven como checkouts hermanos y la intención de cambio conjunto se declara explícitamente mediante `replace` locales en `go.mod` (y submódulos `tests/go.mod`, `stories/go.mod`). Partir desde los `replace` locales del módulo actual evita publicar trabajo WIP de repos ajenos del workspace y luego consolida la cascada hacia los dependientes externos en una sola pasada.
+- **Turborepo** ([turborepo.com/docs/crafting-your-repository/running-tasks](https://turborepo.com/docs/crafting-your-repository/running-tasks)): ejecuta grafos de tareas por niveles topológicos en paralelo con cache por paquete afectado.
+- **pnpm recursive (`pnpm -r`)** ([pnpm.io/cli/publish](https://pnpm.io/cli/publish)): agrupa paquetes del workspace por capas topológicas y procesa cada capa con concurrencia acotada, propagando fallos solo a dependientes de la rama rota.
+- **Cargo workspace (`cargo publish --workspace`)** ([doc.rust-lang.org/cargo/commands/cargo-publish.html](https://doc.rust-lang.org/cargo/commands/cargo-publish.html)): un único comando publica todos los crates modificados del workspace en orden de dependencias sin requerir listar paquetes uno por uno.
+- **Por qué encaja en `webtyp/devflow`:** `gopush 'msg'` se convierte en el único comando por defecto para publicar toda la ola pendiente del workspace + 1 cascada consolidada, con concurrencia auto-ajustada por `webtyp/device` (`GoTestHostSlots()`) y sin flags nuevos para humanos ni agentes.
 
 ### 2. Novice-name test
-Todos los símbolos nuevos son privados del paquete `devflow` (no amplían la superficie pública ni añaden flags CLI):
-- `go_replaces_chain.go`: archivo que resuelve y publica la cadena de `replace` locales.
-- `buildUnpublishedReplaceGraph`: construye el grafo transitivo de `replace` locales sin publicar y devuelve `[]CascadeNode` en orden topológico hojas → padres.
-- `publishReplaceChain`: valida pre-flight y publica cada dependencia local sin publicar en orden topológico antes del módulo raíz.
-- `buildDependentGraphForRoots`: generaliza `BuildDependentGraph` para múltiples módulos raíz publicados en una misma ola.
-- `runCascadeWave`: generaliza `RunCascade` para propagar múltiples módulos raíz en una sola cascada consolidada.
-- `publishedModule`: struct privado `{dir, modulePath, tag string}` para los módulos publicados en la cadena.
-- `isChainDependency`: campo bool en `Go` que marca una publicación hija dentro de una cadena para evitar recursión duplicada y suprimir la salida verbosa de tests en éxito.
+- `go_workspace_wave.go`: archivo que descubre y publica la ola completa del workspace por niveles topológicos.
+- `topologicalLevels`: función privada en `cascade.go` que agrupa `[]CascadeNode` en capas de Kahn `[][]CascadeNode` (cada capa puede ejecutarse en paralelo).
+- `buildWorkspacePublishWave`: función privada que descubre todos los repos sin publicar del workspace, omite sesiones `codejob` activas (`PhaseRunning`), construye el DAG global (`require` + `replace`) y devuelve niveles topológicos.
+- `publishWorkspaceWave`: función privada que ejecuta los niveles en paralelo (`GoTestHostSlots()`), corta solo la rama afectada en fallo y devuelve los módulos publicados, fallidos y bloqueados.
+- `TestOptions.SkipBadges`: campo exportado booleano en `TestOptions` (sigue exactamente el patrón de `SkipRace` y `SkipStories`).
+- `verifiedVersions` / `verifiedMu`: cache thread-safe en `Go` para no re-consultar `go list -m` para el mismo `module@tag` dentro de una ola.
 
 ### 3. Complexity ledger
 ```text
-Concepts the developer must learn   +0 / -1  (ya no debe calcular manualmente el orden de publicación)
-Files they must touch to do X       +0 / -0  (ninguno; usa los replace existentes en go.mod)
-Lines at the call site              +0 / -N  (1 sola invocación en vez de N cd + invocaciones)
-Ways to do the same thing           +0 / -0  (mismo comando; comportamiento automático por defecto)
+Concepts the developer must learn   +0 / -1  (ya no decide qué repo publicar primero ni corre N gopush)
+Files they must touch to do X       +0 / -0  (ninguno)
+Lines at the call site              +0 / -N  (1 sola llamada gopush 'msg' para todo el workspace)
+Ways to do the same thing           +0 / -0  (0 flags nuevos en gopush; --no-cascade/[tag] siguen siendo el escape)
 ```
 
 ### 4. Where does it belong
-- **Coupling:** `webtyp/devflow` ya posee `Go.Push`, `GoModHandler`, `reconcileOwnReplaces` y `cascade.go`. Ninguna otra librería debe conocer el grafo de publicación.
-- **DRY:** reutiliza `topologicalSort` (de `cascade.go`), `GoModHandler.GetReplacePaths` (de `go_mod.go`), `publishedTag` y `pinRequire` (de `go_replaces.go`), `writeGateLog` y `extractFirstFailure` (de `go_handler.go`), y `CodejobPhaseOf`. No duplica el algoritmo de Kahn ni la detección de submódulos.
-- **Zero debt:** no añade flags redundantes ni deja un camino paralelo de cascada; `BuildDependentGraph` y `RunCascade` delegan directamente en `buildDependentGraphForRoots` y `runCascadeWave`.
+- **Coupling:** la capacidad de la máquina la calcula `webtyp/device` vía `GoTestHostSlots()` (ya en `gotest_queue.go`). `cascade.go` y `go_workspace_wave.go` solo piden el número de slots sin leer `/proc/meminfo` ni `runtime.NumCPU()`.
+- **DRY:** `topologicalSort` delega en `topologicalLevels`; `runCascadeWave` y `publishWorkspaceWave` comparten la misma estrategia de niveles paralelos y `writeGateLog`; `WaitForVersionAvailable` y `go get` comparten `GOPROXY=direct`.
+- **Zero debt:** no añade flags `--all` ni `--jobs` a `gopush`; elimina `-no-cache` del gate de cascada y elimina el bucle secuencial en `runCascadeWave`.
 
 ### 5. What does this change delete?
-- Elimina la necesidad de rechazar por defecto en `Go.Push` cuando un `replace` local apunta a un módulo sin publicar (sin `--keep-replaces`). `reconcileOwnReplaces()` mantiene su guarda como invariante de seguridad por si se llama aislada o tras una anomalía, pero el flujo normal de `Go.Push` resuelve y publica la cadena automáticamente antes de llegar a `reconcileOwnReplaces()`.
-- Reemplaza los dos tests en `tests/own_replaces_test.go` que afirmaban el rechazo antiguo (`TestOwnReplaces_UnpublishedModuleRefusesToTag` y `TestOwnReplaces_TestModuleUnpublishedRefusesToTag`) por la cobertura del nuevo contrato en `tests/replace_chain_test.go` y `tests/own_replaces_test.go`.
+- Elimina `-no-cache` de la invocación del gate en `UpdateDependentModule` (`go_handler.go:753`).
+- Elimina el cuerpo duplicado de Kahn en `topologicalSort` (pasa a aplanar `topologicalLevels`).
+- Elimina la ejecución secuencial obligatoria nodo por nodo en `runCascadeWave`.
 
 ---
 
 ## Anti-footguns
 
-- `webtyp/devflow` es tooling de CLI/backend: la stdlib (`os`, `path/filepath`, `strings`, `fmt`) es legítima aquí. No sustituirla por paquetes WASM.
-- **Nunca exportar un símbolo solo para un test.** Todos los tests de `tests/replace_chain_test.go` deben ejercitar `Go.Push` y `Go.RunCascade` a través de su API pública, usando repos git reales con bare remotes bajo `t.TempDir()` y stubbeando solo `command.Exec` para los comandos `go` que no sean `go mod edit` (mismo patrón que `tests/own_replaces_test.go`).
-- **Caso borde crítico — tag local sin pushear:** si una dependencia en la cadena tiene árbol limpio y `HEAD` ya tiene un tag local pero `publishedTag` reporta `"tag <t> is not pushed"`, `depHandler.Push` no debe devolver `"Nothing to push"` silenciosamente: debe pushear ese tag existente con `depGit.PushWithTags(existingTag)` y devolver ese tag en el resultado.
-- **Caso borde crítico — `replace` a un submódulo o al mismo repo:** un `replace` cuyo `LocalPath` esté dentro del propio repo (`e.LocalPath == root || strings.HasPrefix(e.LocalPath, root + sep)`) NO es una dependencia externa; se ignora igual que en `reconcileOwnReplaces()`.
-- **No tocar `cmd/gopush/main.go` salvo si falta algo:** la CLI no cambia de flags ni firma (`gopush 'msg' [tag]`).
+- `webtyp/devflow` es tooling host/CLI: stdlib (`sync`, `os`, `path/filepath`, `strings`) es legítima aquí.
+- **No romper los 8 tests que interceptan `"gotest"` en `command.Exec`** (`tests/depsonly_test.go`, `tests/nested_replaces_test.go`, `tests/dependents_guard_test.go`, `tests/go_handler_test.go`): `UpdateDependentModule` debe seguir invocando `gotest` a través de `command.RunInDir(depDir, "gotest", "-t", "60", "-skip-race", "-no-badges")`.
+- **Data races bajo `gotest` (`-race`):** `runCascadeWave` y `publishWorkspaceWave` ejecutan goroutines por nivel. Todo acceso compartido (`publishedVersions`, `verifiedVersions`, `report.Entries`, `g.consoleOutput`, `failedSet`, `published`, ledger de fallos) DEBE ir protegido por `sync.Mutex`.
+- **Determinismo de tests:** dentro de cada nivel paralelo, recolectar los resultados en un slice indexado por posición `levelResults := make([]..., len(level))` y fusionarlos en el orden del slice al terminar `wg.Wait()`, así el orden en `report.Entries` y `published` es 100% determinista aunque las goroutines terminen en distinto orden.
+- **Repos git en submódulos:** `modfind.WorkspaceModules(searchPath)` devuelve tanto el módulo raíz de un repo como sus submódulos (`tests/`, `stories/`). En `buildWorkspacePublishWave`, agrupar cada módulo por su raíz de repo git (`git -C <dir> rev-parse --show-toplevel`) para nunca publicar un submódulo como si fuera un repo aparte.
+- **No exportar símbolos solo para tests.** Todos los tests de `tests/workspace_wave_test.go` ejercitan `Go.Push`, `Go.RunCascade`, `Go.WaitForVersionAvailable` y `Go.UpdateDependentModule` por su API pública.
 
 ---
 
-## APIs used (internas y de `webtyp.com/git`)
+## APIs used (verificadas en el código actual)
 
 | Symbol | Exact signature | File / Tag |
 |---|---|---|
-| `gitmod.NewGit` | `func NewGit() (*Git, error)` | `webtyp.com/git@v0.0.11` |
-| `gitmod.Git.SetRootDir` | `func (g *Git) SetRootDir(path string)` | `webtyp.com/git@v0.0.11` |
-| `gitmod.Git.PushWithTags` | `func (g *Git) PushWithTags(tag string) (bool, error)` | `webtyp.com/git@v0.0.11` |
-| `gitmod.GitClient` | interface con `HasPendingChanges`, `Push`, `PushWithTags`, `SetRootDir`, etc. | `webtyp.com/git@v0.0.11` |
-| `topologicalSort` | `func topologicalSort(nodes []CascadeNode) ([]CascadeNode, error)` | `cascade.go` |
-| `GoModHandler.GetReplacePaths` | `func (m *GoModHandler) GetReplacePaths() ([]ReplaceEntry, error)` | `go_mod.go` |
+| `GoTestHostSlots` | `func GoTestHostSlots() int` | `gotest_queue.go` |
+| `modfind.WorkspaceModules` | `func WorkspaceModules(root string) ([]Module, error)` | `webtyp.com/modfind@v0.0.11` |
+| `command.Exec` | `var Exec func(name string, args ...string) *exec.Cmd` | `webtyp.com/command@v0.0.4` |
+| `command.RunInDir` | `func RunInDir(dir, name string, args ...string) (string, error)` | `webtyp.com/command@v0.0.4` |
 | `publishedTag` | `func publishedTag(dir string) (tag, why string)` | `go_replaces.go` |
-| `findSubModuleDirs` | `func findSubModuleDirs(root string) []string` | `gotest.go` |
+| `directExternalReplaces` | `func directExternalReplaces(repoDir string) ([]ReplaceEntry, error)` | `go_replaces_chain.go` |
 | `CodejobPhaseOf` | `func CodejobPhaseOf(dir string) CodejobPhase` | `go_handler.go` |
 | `writeGateLog` | `func writeGateLog(depName, output string) string` | `go_handler.go` |
 | `extractFirstFailure` | `func extractFirstFailure(output string) string` | `go_handler.go` |
 | `dependentDisplayName` | `func dependentDisplayName(depDir string) string` | `go_handler.go` |
-| `Go.WaitForVersionAvailable` | `func (g *Go) WaitForVersionAvailable(modulePath, version string) error` | `go_mod.go` |
 
 Si alguna firma difiere en el código actual, detente y repórtalo; nunca la adaptes adivinando.
 
 ---
 
-## Etapa 1 — Diagrama de flujo y contratos (TDD: diagrama primero)
-
-**Archivo:** `docs/diagrams/GOPUSH_FLOW.md`
-
-1. Actualizar la tabla `## Contract → tests` añadiendo las filas del nuevo contrato:
-   - Cadena de `replace` locales (lineal y diamante): descubre dependencias sin publicar transitivamente (raíz y submódulos `tests/go.mod`), ordena hojas → raíz, publica cada una con su propio auto-tag, espera disponibilidad y fija el tag en el consumidor → `TestReplaceChain_LinearOrder`, `TestReplaceChain_DiamondOrder`, `TestReplaceChain_SubmoduleReplacePublishedFirst`.
-   - Pre-flight antes de publicar nada: ciclo de `replace`, ruta inexistente/sin `go.mod`, o dependencia con sesión activa `PhaseRunning` abortan sin publicar ningún repo → `TestReplaceChain_CycleAbortsBeforePublishing`, `TestReplaceChain_MissingTargetAbortsBeforePublishing`, `TestReplaceChain_ActiveSessionAbortsBeforePublishing`.
-   - Tag explícito y mensaje: el mensaje se reutiliza en dependencias con cambios; el tag explícito solo aplica al repo raíz; dependencia limpia con tag local sin pushear solo pushea el tag → `TestReplaceChain_ExplicitTagAppliesOnlyToRoot`, `TestReplaceChain_UnpushedLocalTagPushesWithoutNewCommit`.
-   - Fallo intermedio y salida compacta: si una dependencia falla tests, detiene la cadena, guarda el log en `/tmp/gopush-gate-<name>.log` y reporta publicados, fallido y pendientes; en éxito emite una línea compacta por repo → `TestReplaceChain_MidChainFailureStopsAndReports`.
-   - Cascada consolidada: todos los módulos publicados en la cadena disparan una sola cascada al final; un dependiente externo común recibe todos los bumps juntos en una sola llamada → `TestReplaceChain_ConsolidatedCascadeSinglePass`.
-2. Añadir al `flowchart TD` de `## Main pipeline` el bloque entre `go mod verify` y `reconcileOwnReplaces`:
-   - `¿skipTag || keepReplaces?` → No → `buildUnpublishedReplaceGraph` (pre-flight: ciclos, paths, sesión activa) → si hay dependencias: imprimir `📋 Publish order: ...`, publicar cada dependencia en orden topológico (salida compacta, `WaitForVersionAvailable`), y al publicar la raíz ejecutar `runCascadeWave` consolidada para todos los módulos publicados.
-3. Añadir una sección breve `## Replace chain output (compact)` mostrando el formato de salida:
-   ```text
-   📋 Publish order: dom → layout → app
-   📦 dom → v0.1.1 ✅
-   📦 layout → v0.1.1 ✅
-   ```
-
-**Commit de etapa 1:** `docs: document hierarchical replace chain flow in GOPUSH_FLOW`
-
----
-
-## Etapa 2 — Tests rojos (TDD)
+## Etapa 1 — Diagrama de flujo y tests rojos (TDD)
 
 **Archivos:**
-- `tests/replace_chain_test.go` (nuevo)
-- `tests/own_replaces_test.go` (actualizar 2 tests cuyo contrato cambia)
+- `docs/diagrams/GOPUSH_FLOW.md`
+- `tests/workspace_wave_test.go` (nuevo)
 
-### 2.1 Helper y primeros tests compilables en `tests/replace_chain_test.go`
+### 1.1 Actualizar `docs/diagrams/GOPUSH_FLOW.md`
 
-Crear `tests/replace_chain_test.go` en `package devflow_test` con un helper `chainRepo` que crea repos git reales con bare remote en `t.TempDir()` (sin tocar red ni `$HOME`), usando `goCommandsMocked(t)` de `tests/own_replaces_test.go` (mismo paquete `devflow_test`):
+Añadir en `## Contract → tests` y en `## Main pipeline`:
+- Ola global del workspace por defecto (`gopush 'msg'` sin `--no-cascade` ni tag explícito): descubre todos los repos sin publicar del workspace, omite sesiones `codejob` activas, construye el DAG global por niveles (`topologicalLevels`), ejecuta cada nivel en paralelo según `GoTestHostSlots()` (`webtyp/device`), corta solo la rama afectada en fallo, y dispara una única `runCascadeWave` consolidada al final.
+- Gate rápido de cascada: `gotest -t 60 -skip-race -no-badges` (con cache de Go activa).
+- `WaitForVersionAvailable` y `go get` usan `GOPROXY=direct`, y `verifiedVersions` evita re-verificar el mismo `module@tag` dentro de una ola.
+
+### 1.2 Crear `tests/workspace_wave_test.go`
+
+Escribir los 7 tests en `package devflow_test` (reusando `initChainRepo`, `remoteTags`, `newRealGoForDir` de `tests/replace_chain_test.go` y `goCommandsMocked` de `tests/own_replaces_test.go`):
 
 ```go
 package devflow_test
@@ -145,339 +126,245 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"webtyp.com/command"
 	"webtyp.com/devflow"
 	gitmod "webtyp.com/git"
 )
 
-func initChainRepo(t *testing.T, root, name, modPath, goModBody, initialTag string) (dir, remote string) {
-	t.Helper()
-	remote = filepath.Join(root, name+".git")
-	dir = filepath.Join(root, name)
-	for _, d := range []string{remote, dir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", d, err)
-		}
-	}
-	runGit := func(d string, args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v in %s: %v\n%s", args, d, err, out)
-		}
-	}
-	runGit(remote, "init", "--bare", "-b", "main")
-	runGit(dir, "init", "-b", "main")
-	runGit(dir, "config", "user.name", "Test")
-	runGit(dir, "config", "user.email", "t@t.com")
-	if goModBody == "" {
-		goModBody = "module " + modPath + "\n\ngo 1.20\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goModBody), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, name+".go"), []byte("package "+name+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(dir, "add", ".")
-	runGit(dir, "commit", "-m", "init")
-	runGit(dir, "remote", "add", "origin", remote)
-	if initialTag != "" {
-		runGit(dir, "tag", initialTag)
-		runGit(dir, "push", "origin", "main", "--tags")
-	} else {
-		runGit(dir, "push", "origin", "main")
-	}
-	return dir, remote
-}
-
-func remoteTags(t *testing.T, remote string) string {
-	t.Helper()
-	out, err := exec.Command("git", "-C", remote, "tag", "--list").CombinedOutput()
-	if err != nil {
-		t.Fatalf("git tag in %s: %v\n%s", remote, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func newRealGoForDir(t *testing.T, dir string) (*devflow.Go, *[]string) {
-	t.Helper()
-	git, err := gitmod.NewGit()
-	if err != nil {
-		t.Fatalf("NewGit: %v", err)
-	}
-	git.SetRootDir(dir)
-	g := newGoHandlerWithMockBackup(t, git)
-	g.SetRootDir(dir)
-	var lines []string
-	g.SetConsoleOutput(func(s string) { lines = append(lines, s) })
-	return g, &lines
-}
-
-func TestReplaceChain_LinearOrder(t *testing.T) {
+func TestWorkspaceWave_PublishesAllUnpublishedReposInOneWave(t *testing.T) {
 	root := t.TempDir()
-	dom, domRemote := initChainRepo(t, root, "dom", "github.com/test/dom", "", "v0.1.0")
-	layout, layoutRemote := initChainRepo(t, root, "layout", "github.com/test/layout",
-		"module github.com/test/layout\n\ngo 1.20\n\nrequire github.com/test/dom v0.1.0\n\nreplace github.com/test/dom => ../dom\n", "v0.2.0")
+	// Two independent unpublished sibling libs + app depending on both + clean external dependent
+	libA, libARemote := initChainRepo(t, root, "liba", "github.com/test/liba", "", "v0.1.0")
+	libB, libBRemote := initChainRepo(t, root, "libb", "github.com/test/libb", "", "v0.2.0")
 	app, appRemote := initChainRepo(t, root, "app", "github.com/test/app",
-		"module github.com/test/app\n\ngo 1.20\n\nrequire github.com/test/layout v0.2.0\n\nreplace github.com/test/layout => ../layout\n", "v0.3.0")
+		"module github.com/test/app\n\ngo 1.20\n\nrequire (\n\tgithub.com/test/liba v0.1.0\n\tgithub.com/test/libb v0.2.0\n)\n\nreplace (\n\tgithub.com/test/liba => ../liba\n\tgithub.com/test/libb => ../libb\n)\n", "v0.3.0")
+	// Clean external dependent requiring both liba and libb (no uncommitted work)
+	initChainRepo(t, root, "consumer", "github.com/test/consumer",
+		"module github.com/test/consumer\n\ngo 1.20\n\nrequire (\n\tgithub.com/test/liba v0.1.0\n\tgithub.com/test/libb v0.2.0\n)\n", "v0.4.0")
 
-	// Uncommitted edits across all three repos
-	_ = os.WriteFile(filepath.Join(dom, "change.go"), []byte("package dom\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(layout, "change.go"), []byte("package layout\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(app, "change.go"), []byte("package app\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(libA, "edit.go"), []byte("package liba\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(libB, "edit.go"), []byte("package libb\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(app, "edit.go"), []byte("package app\n"), 0o644)
 
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
-	g, lines := newRealGoForDir(t, app)
+	g, _ := newRealGoForDir(t, app)
 
-	if _, err := g.Push("feat: chain publish", "", true, true, true, true, false, false, root); err != nil {
+	var mu sync.Mutex
+	calls := map[string][]gitmod.DepBump{}
+	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
+		mu.Lock()
+		calls[node.ModulePath] = append(calls[node.ModulePath], bumps...)
+		mu.Unlock()
+		return devflow.CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.4.1"}, nil
+	})
+	defer g.SetCascadeProcessFn(nil)
+
+	if _, err := g.Push("feat: workspace wave", "", true, true, false, true, false, false, root); err != nil {
 		t.Fatalf("Push failed: %v", err)
 	}
 
-	if !strings.Contains(remoteTags(t, domRemote), "v0.1.1") {
-		t.Errorf("dom must be published first at v0.1.1; tags: %s", remoteTags(t, domRemote))
+	if !strings.Contains(remoteTags(t, libARemote), "v0.1.1") {
+		t.Errorf("liba must publish v0.1.1; got %s", remoteTags(t, libARemote))
 	}
-	if !strings.Contains(remoteTags(t, layoutRemote), "v0.2.1") {
-		t.Errorf("layout must be published second at v0.2.1; tags: %s", remoteTags(t, layoutRemote))
+	if !strings.Contains(remoteTags(t, libBRemote), "v0.2.1") {
+		t.Errorf("libb must publish v0.2.1; got %s", remoteTags(t, libBRemote))
 	}
 	if !strings.Contains(remoteTags(t, appRemote), "v0.3.1") {
-		t.Errorf("app must be published last at v0.3.1; tags: %s", remoteTags(t, appRemote))
+		t.Errorf("app must publish v0.3.1; got %s", remoteTags(t, appRemote))
 	}
-
-	layoutMod, _ := os.ReadFile(filepath.Join(layout, "go.mod"))
-	if strings.Contains(string(layoutMod), "replace github.com/test/dom") || !strings.Contains(string(layoutMod), "github.com/test/dom v0.1.1") {
-		t.Errorf("layout go.mod must drop replace and pin dom v0.1.1:\n%s", layoutMod)
+	if got := len(calls["github.com/test/consumer"]); got != 2 {
+		t.Errorf("consumer must receive both bumps in a single consolidated cascade pass; got %v", calls["github.com/test/consumer"])
 	}
-	appMod, _ := os.ReadFile(filepath.Join(app, "go.mod"))
-	if strings.Contains(string(appMod), "replace github.com/test/layout") || !strings.Contains(string(appMod), "github.com/test/layout v0.2.1") {
-		t.Errorf("app go.mod must drop replace and pin layout v0.2.1:\n%s", appMod)
-	}
-
-	joined := strings.Join(*lines, "\n")
-	if !strings.Contains(joined, "Publish order:") {
-		t.Errorf("expected compact publish order header in output, got:\n%s", joined)
+	if len(calls["github.com/test/liba"]) != 0 || len(calls["github.com/test/libb"]) != 0 || len(calls["github.com/test/app"]) != 0 {
+		t.Errorf("wave repos must not be re-processed by cascade; calls=%v", calls)
 	}
 }
 
-func TestReplaceChain_CycleAbortsBeforePublishing(t *testing.T) {
-	root := t.TempDir()
-	a, aRemote := initChainRepo(t, root, "moda", "github.com/test/moda",
-		"module github.com/test/moda\n\ngo 1.20\n\nreplace github.com/test/modb => ../modb\n", "v0.1.0")
-	b, bRemote := initChainRepo(t, root, "modb", "github.com/test/modb",
-		"module github.com/test/modb\n\ngo 1.20\n\nreplace github.com/test/moda => ../moda\n", "v0.1.0")
-	_ = os.WriteFile(filepath.Join(a, "wip.go"), []byte("package moda\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(b, "wip.go"), []byte("package modb\n"), 0o644)
+func TestWaitForVersionAvailable_UsesDirectProxyAndCachesPerWave(t *testing.T) {
+	orig := command.Exec
+	t.Cleanup(func() { command.Exec = orig })
 
-	goCommandsMocked(t)
-	defer testChdir(t, a)()
-	g, _ := newRealGoForDir(t, a)
-
-	_, err := g.Push("feat: cycle", "", true, true, true, true, false, false, root)
-	if err == nil || !strings.Contains(err.Error(), "cycle") {
-		t.Fatalf("expected cycle error, got: %v", err)
+	var calls int32
+	var sawDirect int32
+	command.Exec = func(name string, args ...string) *exec.Cmd {
+		if name == "go" && len(args) >= 2 && args[0] == "list" && args[1] == "-m" {
+			atomic.AddInt32(&calls, 1)
+			// Use sh to inspect GOPROXY in the command's actual Env when Run executes
+			return exec.Command("sh", "-c", `case "$GOPROXY" in *direct*) exit 0 ;; *) exit 1 ;; esac`)
+		}
+		return orig(name, args...)
 	}
-	if strings.Contains(remoteTags(t, aRemote), "v0.1.1") || strings.Contains(remoteTags(t, bRemote), "v0.1.1") {
-		t.Error("cycle must abort pre-flight before publishing any repo")
+	_ = sawDirect
+
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+	g.SetRetryConfig(time.Millisecond, 2)
+
+	if err := g.WaitForVersionAvailable("github.com/test/mod", "v1.2.3"); err != nil {
+		t.Fatalf("expected GOPROXY=direct to be set; err=%v", err)
+	}
+	if err := g.WaitForVersionAvailable("github.com/test/mod", "v1.2.3"); err != nil {
+		t.Fatalf("second cached call failed: %v", err)
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Errorf("expected WaitForVersionAvailable to cache verified version and call go list once; got %d", got)
 	}
 }
 ```
 
-### 2.2 Resto de tests obligatorios en `tests/replace_chain_test.go`
-
-Escribir también estos tests (setup → call → expected):
+Además escribir estos 5 tests en el mismo archivo `tests/workspace_wave_test.go`:
 
 | Test | Setup | Call | Expected |
 |---|---|---|---|
-| `TestReplaceChain_DiamondOrder` | `app` reemplaza `layout` y `auth`; ambos reemplazan `dom`; los 4 tienen cambios sin commitear. | `g.Push("feat: diamond", "", true, true, true, true, false, false, root)` en `app` | `dom` se publica una sola vez antes que `layout` y `auth`; `layout` y `auth` fijan `dom` y se publican antes que `app`; `app` fija ambos y se publica al final. |
-| `TestReplaceChain_SubmoduleReplacePublishedFirst` | `app/go.mod` limpio, `app/tests/go.mod` reemplaza `../lib` (que tiene cambios sin commitear) y `=> ..`. | `g.Push("feat: sub", "", true, true, true, true, false, false, root)` en `app` | `lib` se publica primero; `app/tests/go.mod` elimina el `replace` de `lib`, fija su tag y conserva `replace github.com/test/app => ..`. |
-| `TestReplaceChain_ExplicitTagAppliesOnlyToRoot` | `app` reemplaza `lib` (con cambios sin commitear, tag previo `v0.1.0`); `app` tiene tag previo `v1.0.0`. | `g.Push("feat: release", "v2.0.0", true, true, true, true, false, false, root)` en `app` | `lib` recibe `v0.1.1` (auto-generado); `app` recibe `v2.0.0`. |
-| `TestReplaceChain_UnpushedLocalTagPushesWithoutNewCommit` | `lib` tiene árbol limpio y tag local `v0.1.1` que NO existe en `origin`; `app` reemplaza `lib`. | `g.Push("feat: push tag", "", true, true, true, true, false, false, root)` en `app` | `lib` pushea `v0.1.1` a `origin` sin crear nuevo commit; `app` fija `lib v0.1.1` y se publica. |
-| `TestReplaceChain_MissingTargetAbortsBeforePublishing` | `app` reemplaza `dom` (válido, con cambios) y `ghost => ../does-not-exist`. | `g.Push("feat: missing", "", true, true, true, true, false, false, root)` en `app` | Retorna error mencionando `ghost` / `does-not-exist` y `dom` NO se publica (pre-flight). |
-| `TestReplaceChain_ActiveSessionAbortsBeforePublishing` | `app` reemplaza `dom` (con cambios) y `layout` (con `docs/PLAN.md` que tiene `STATUS: running`). | `g.Push("feat: blocked", "", true, true, true, true, false, false, root)` en `app` | Retorna error mencionando `layout` y sesión activa; `dom` NO se publica (pre-flight). |
-| `TestReplaceChain_MidChainFailureStopsAndReports` | `dom` ← `layout` ← `app` con cambios; `command.Exec` falla `go vet` solo cuando `cmd.Dir` es `layout` (con `skipTests=false`). | `g.Push("feat: fail mid", "", false, true, true, true, false, false, root)` en `app` | `dom` queda publicado; el error nombra a `layout`, la ruta del log `/tmp/gopush-gate-layout.log` y a `app` como pendiente; `app` NO se publica. |
-| `TestReplaceChain_ConsolidatedCascadeSinglePass` | `dom` ← `layout` ← `app` (los 3 con cambios y `replace`), más `forms` (externo que requiere `dom` y `layout`). Se inyecta `g.SetCascadeProcessFn` que registra cada llamada `(node.ModulePath, bumps)`. | `g.Push("feat: wave", "", true, true, false, true, false, false, root)` en `app` | `forms` se procesa **exactamente 1 vez** recibiendo ambos bumps (`dom@v0.1.1` y `layout@v0.2.1`); `dom`, `layout` y `app` NO aparecen como nodos de la cascada. |
+| `TestWorkspaceWave_FailureCutsOnlyAffectedBranch` | `good` (independiente, editado), `bad` (editado, `command.Exec` falla `go vet` en `bad`), `depBad` (requiere y reemplaza `bad`, editado). Todos en `root`. | `g.Push("feat: partial", "", false, true, false, true, false, false, root)` desde `good` | `good` se publica en su remote (`v0.1.1`); `bad` falla con log `/tmp/gopush-gate-bad.log`; `depBad` queda saltado/bloqueado (no se publica); `Push` retorna error resumiendo publicados, fallidos y bloqueados. |
+| `TestWorkspaceWave_SkipsActiveCodejobReposInWorkspace` | `app` (editado) y `other` (editado + `docs/PLAN.md` con `STATUS: running`) en `root`. | `g.Push("feat: skip active", "", true, true, false, true, false, false, root)` desde `app` | `app` se publica normalmente; `other` no se publica y su aviso `codejob session active` aparece en consola. |
+| `TestWorkspaceWave_NoCascadePublishesOnlyCurrentAndItsReplaces` | `app` (editado) y `unrelated` (editado, sin relación) en `root`. | `g.Push("feat: only here", "", true, true, true, true, false, false, root)` (`skipDependents=true`) desde `app` | `app` se publica; `unrelated` NO se publica. |
+| `TestCascade_ParallelLevelsRespectOrderAndRaceFree` | `rootMod` → 4 módulos hermanos (`m1..m4`) → `final` (depende de `m1..m4`). `SetCascadeProcessFn` duerme 20ms, registra `maxConcurrent` y orden de finalización. | `g.RunCascade("github.com/test/root", "v1.0.0", "", tmp)` | Sin data races bajo `-race`; `final` recibe los 4 bumps después de que terminan `m1..m4`; `report.Entries` tiene los 5 módulos en orden determinista; si `devflow.GoTestHostSlots() > 1`, `maxConcurrent >= 2`. |
+| `TestCascadeGate_UsesFastGotestFlags` | Dependiente limpio con `go.mod` requiriendo `github.com/test/lib v0.1.0`; `command.Exec` captura los args exactos pasados a `"gotest"`. | `g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/lib", NewVersion: "v0.1.1"}}, "feat: x")` | Los args de `"gotest"` contienen `-t`, `60`, `-skip-race`, `-no-badges` y NO contienen `-no-cache`. |
 
-### 2.3 Actualizar `tests/own_replaces_test.go`
-
-En `tests/own_replaces_test.go`:
-- `TestOwnReplaces_UnpublishedModuleRefusesToTag` (líneas 100-115): con la publicación automática por defecto, si `lib` tiene trabajo sin publicar y `app` corre `Push` con `MockGitClient`, el nuevo comportamiento intenta publicar `lib` automáticamente. Actualizar este test para verificar que `lib` se publica automáticamente y `app` elimina el `replace` y fija la nueva versión de `lib` (renombrar a `TestOwnReplaces_UnpublishedModuleAutoPublishes`).
-- `TestOwnReplaces_TestModuleUnpublishedRefusesToTag` (líneas 199-217): actualizar y renombrar a `TestOwnReplaces_TestModuleUnpublishedAutoPublishes` verificando que `lib` se publica y `tests/go.mod` elimina el `replace` y fija la versión publicada conservando `replace github.com/test/app => ..`.
-- Conservar intactos `TestOwnReplaces_PublishedModuleIsPinnedAndReplaceDropped`, `TestOwnReplaces_NoTagMeansNoCheck`, `TestOwnReplaces_KeepReplacesPublishesKnowingIt`, `TestOwnReplaces_SelfReferenceIsKept` y `TestOwnReplaces_TestModuleReplaceIsPinned`.
-
-**Commit de etapa 2:** `test: add failing tests for hierarchical replace chain and consolidated cascade`
+**Commit de etapa 1:** `test: add diagram and failing tests for workspace wave, parallel cascade and fast gate`
 
 ---
 
-## Etapa 3 — Grafo de `replace` sin publicar y publicación en cadena
+## Etapa 2 — `GOPROXY=direct`, cache `verifiedVersions` y gate rápido en cascada
 
 **Archivos:**
-- `go_replaces_chain.go` (nuevo)
-- `go_handler.go` (integrar llamada a `publishReplaceChain` en `Push` y añadir campo `isChainDependency bool` en `Go`)
+- `gotest.go`
+- `cmd/gotest/main.go`
+- `go_handler.go`
+- `go_mod.go`
 
-### 3.1 Constantes y tipos en `go_replaces_chain.go`
+### 2.1 `TestOptions.SkipBadges` y flags de `cmd/gotest/main.go`
 
-```go
-package devflow
+1. En `gotest.go`:
+   - En `type TestOptions struct` añadir `SkipBadges bool // omit README badge regeneration`.
+   - En `runFullTestSuite` (alrededor de línea 558), envolver el bloque `// Badges` con `if !opts.SkipBadges { ... }`.
+2. En `cmd/gotest/main.go`:
+   - Añadir `skipRace := false` y `skipBadges := false`.
+   - En el bucle de flags reconocer `-skip-race` (`skipRace = true`) y `-no-badges` (`skipBadges = true`), y pasarlos a `devflow.TestOptions{..., SkipRace: skipRace, SkipBadges: skipBadges}`.
+   - Documentar ambas opciones en `usage()`.
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
+### 2.2 Gate rápido y `GOPROXY=direct` en `go_handler.go` y `go_mod.go`
 
-	gitmod "webtyp.com/git"
-)
-
-const (
-	errReplaceCyclePrefix   = "replace dependency cycle detected"
-	errReplaceTargetMissing = "replaced module directory has no go.mod"
-	errReplaceActiveSession = "replaced module has an active codejob session"
-	errReplaceChainStopped  = "publish chain stopped"
-)
-
-type publishedModule struct {
-	dir        string
-	modulePath string
-	tag        string
-}
-```
-
-### 3.2 `buildUnpublishedReplaceGraph(rootDir string) ([]CascadeNode, error)`
-
-Reglas exactas:
-1. Resolver `absRoot, err := filepath.Abs(rootDir)` y leer `rootModPath, _ := modulePathOf(absRoot)`.
-2. Helper `directExternalReplaces(repoDir string) ([]ReplaceEntry, error)`:
-   - Recorre `append([]string{repoDir}, findSubModuleDirs(repoDir)...)`.
-   - En cada directorio usa `gomod := &GoModHandler{}; gomod.SetRootDir(dir); entries, err := gomod.GetReplacePaths()`.
-   - Filtra cualquier entrada donde `e.LocalPath == repoDir || strings.HasPrefix(e.LocalPath, repoDir+string(filepath.Separator))` (auto-referencia del mismo repo).
-   - Deduplica por `e.ModulePath`.
-3. Recorrido recursivo desde `absRoot`:
-   - Para cada `e` de `directExternalReplaces(currDir)`:
-     - Si `e.LocalPath == absRoot`: ciclo que vuelve a la raíz → retornar `fmt.Errorf("%s: %s -> %s", errReplaceCyclePrefix, currMod, e.ModulePath)`.
-     - Verificar que `filepath.Join(e.LocalPath, "go.mod")` exista (`os.Stat`); si no existe → retornar `fmt.Errorf("%s: %s => %s", errReplaceTargetMissing, e.ModulePath, e.LocalPath)`.
-     - Llamar a `_, why := publishedTag(e.LocalPath)`.
-     - Si `why == ""`: ya está publicado (no entra al grafo; `reconcileOwnReplaces` lo fijará a su tag).
-     - Si `why != ""`:
-       - Verificar `CodejobPhaseOf(e.LocalPath) == PhaseRunning` → si sí, retornar `fmt.Errorf("%s: %s (%s)", errReplaceActiveSession, e.ModulePath, ErrPushBlockedActiveCodejob)`.
-       - Registrar el nodo `CascadeNode{Dir: e.LocalPath, ModulePath: e.ModulePath}` y la arista `currMod` depende de `e.ModulePath` (solo si `currDir != absRoot`, pues `absRoot` no va en `nodes`, siempre se publica al final).
-       - Visitar `e.LocalPath` recursivamente con estado `visiting` (gris) / `visited` (negro): si se revisita un nodo gris → retornar `fmt.Errorf("%s: %s -> %s", errReplaceCyclePrefix, currMod, e.ModulePath)`.
-4. Si no hay nodos sin publicar, retornar `nil, nil`.
-5. Ordenar los nodos con `topologicalSort(nodes)` (de `cascade.go`):
-   - En `topologicalSort`, si `B` tiene `DependsOn: ["A"]`, `A` sale antes que `B` (hojas primero → consumidores después).
-   - Si `topologicalSort` retorna error, envolver con `errReplaceCyclePrefix`.
-
-### 3.3 `publishReplaceChain` en `go_replaces_chain.go`
-
-Firma:
-```go
-func (g *Go) publishReplaceChain(message string, skipTests, skipRace, skipVerify bool, searchPath string) ([]publishedModule, error)
-```
-
-Pasos exactos:
-1. Llamar `nodes, err := buildUnpublishedReplaceGraph(g.rootDir)`. Si `err != nil`, retornar `nil, err`.
-2. Si `len(nodes) == 0`, retornar `nil, nil`.
-3. Imprimir encabezado compacto de orden:
-   ```go
-   names := make([]string, 0, len(nodes)+1)
-   for _, n := range nodes {
-       names = append(names, dependentDisplayName(n.Dir))
-   }
-   names = append(names, dependentDisplayName(g.rootDir))
-   g.consoleOutput("📋 Publish order: " + strings.Join(names, " → "))
-   ```
-4. Iterar `for i, node := range nodes`:
-   - `depName := dependentDisplayName(node.Dir)`
-   - Crear `depGit, err := gitmod.NewGit()`, `depGit.SetRootDir(node.Dir)`.
-   - Crear `depHandler, err := NewGo(depGit)`, configurar:
-     - `depHandler.SetRootDir(node.Dir)`
-     - `depHandler.SetBackup(&MockDevBackup{})` (el backup corre una vez al final del `Push` raíz)
-     - `depHandler.sumdb = g.sumdb`
-     - `depHandler.retryDelay = g.retryDelay`
-     - `depHandler.retryAttempts = g.retryAttempts`
-     - `depHandler.isChainDependency = true`
-     - `var captured strings.Builder`
-     - `depHandler.SetConsoleOutput(func(s string) { captured.WriteString(s); captured.WriteByte('\n') })`
-   - **Caso tag local ya creado en HEAD pero sin pushear:**
-     - Comprobar `hasPending, _ := depGit.HasPendingChanges()` y `existingTag := depHandler.headTag()`.
-     - Si `!hasPending && existingTag != ""`:
-       - Empujar el tag con `_, err := depGit.PushWithTags(existingTag)`.
-       - Si `err != nil`, detener y retornar error formateado con `formatChainStopError(published, depName, err, "", nodes[i+1:], g.rootDir)`.
-       - `tag = existingTag`.
-     - En caso contrario:
-       - Llamar `res, err := depHandler.Push(message, "", skipTests, skipRace, true, true, false, skipVerify, searchPath)`.
-       - Si `err != nil`:
-         - Guardar log si hubo salida capturada: `logPath := ""`; si `captured.Len() > 0 || err != nil`, escribir `writeGateLog(depName, captured.String()+"\n"+err.Error())`.
-         - Imprimir línea compacta de fallo: `g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (log: %s)", depName, extractFirstFailure(captured.String()+"\n"+err.Error()), logPath))`.
-         - Retornar `published, formatChainStopError(published, depName, err, logPath, nodes[i+1:], g.rootDir)`.
-       - `tag = res.Tag`.
-   - Esperar disponibilidad de la versión publicada antes de pasar al siguiente consumidor:
-     - Si `tag != ""`: llamar `if err := g.WaitForVersionAvailable(node.ModulePath, tag); err != nil { ... detener y reportar ... }`.
-   - Añadir a `published = append(published, publishedModule{dir: node.Dir, modulePath: node.ModulePath, tag: tag})`.
-   - Imprimir línea compacta de éxito: `g.consoleOutput(fmt.Sprintf("📦 %s → %s ✅", depName, tag))`.
-5. Retornar `published, nil`.
-
-### 3.4 Integración en `go_handler.go`
-
-1. Añadir `isChainDependency bool` a `type Go struct`.
-2. En `Go.Push`:
-   - Justo antes del paso `1.5` (`reconcileOwnReplaces`), cuando `!skipTag && !g.keepReplaces && !g.isChainDependency`:
+1. En `go_handler.go`:
+   - Añadir a `type Go struct`:
      ```go
-     chainPublished, err := g.publishReplaceChain(message, skipTests, skipRace, skipVerify, searchPath)
-     if err != nil {
-         return gitmod.PushResult{}, err
-     }
+     verifiedMu       sync.Mutex
+     verifiedVersions map[string]bool
      ```
-   - Luego corre `g.reconcileOwnReplaces()` normalmente: como todas las dependencias de la cadena ya están publicadas y pusheadas, `reconcileOwnReplaces()` elimina cada `replace`, fija su tag y corre `go mod tidy`.
-   - **Nota sobre early exit (línea 311 de `go_handler.go`):** si `!hasPending && g.headTagged()` pero existen `replace` locales en `go.mod` apuntando a módulos sin publicar (`!skipTag && !g.keepReplaces && !g.isChainDependency`), NO hacer early exit `"Nothing to push"` antes de comprobar `buildUnpublishedReplaceGraph`; en cuanto `publishReplaceChain` publique las dependencias y `reconcileOwnReplaces` actualice `go.mod`, el repo raíz tendrá cambios en `go.mod`/`go.sum` y se publicará normalmente.
+   - Añadir helper privado `runGoGetWithRetry(dir, target string, attempts int, delay time.Duration) error` que ejecuta `go get <target>` con `cmd.Dir = dir` y `cmd.Env = append(os.Environ(), "GOPROXY=direct")` (reintentando `attempts` veces con `delay`). Usarlo en `UpdateDependentModule` tanto para submódulos como para `depDir`.
+   - En `UpdateDependentModule` (línea ~753): cambiar
+     ```go
+     command.RunInDir(depDir, "gotest", "-t", "60", "-no-cache")
+     ```
+     por:
+     ```go
+     command.RunInDir(depDir, "gotest", "-t", "60", "-skip-race", "-no-badges")
+     ```
+2. En `go_mod.go`:
+   - En `WaitForVersionAvailable(modulePath, version string) error`:
+     - Consultar `g.verifiedVersions[target]` bajo `g.verifiedMu`; si ya es `true`, retornar `nil` de inmediato.
+     - Ejecutar `cmd := command.Exec("go", "list", "-m", target)` con `cmd.Env = append(os.Environ(), "GOPROXY=direct")` y `cmd.CombinedOutput()`.
+     - Al tener éxito, guardar `g.verifiedVersions[target] = true` bajo `g.verifiedMu` y retornar `nil`.
 
-**Commit de etapa 3:** `feat: auto-publish unpublished local replaces in topological order`
+**Commit de etapa 2:** `perf: use GOPROXY=direct, cache verified versions and fast cascade gotest gate`
 
 ---
 
-## Etapa 4 — Cascada consolidada multi-raíz
+## Etapa 3 — Paralelismo automático por niveles topológicos (`cascade.go`)
+
+**Archivo:** `cascade.go`
+
+1. Implementar `topologicalLevels(nodes []CascadeNode) ([][]CascadeNode, error)`:
+   - Misma lógica de Kahn que el actual `topologicalSort`, pero en cada iteración del bucle toma todo el `queue` actual (ordenado alfabéticamente) como una capa `level := make([]CascadeNode, 0, len(queue))` y construye `nextQueue` con los nodos cuyo `inDegree` llega a `0`, ordenando `nextQueue` alfabéticamente antes de la siguiente capa.
+   - Si el total de nodos emitidos `!= len(nodes)`, retornar `nil, fmt.Errorf("cycle detected in dependency graph")`.
+2. Hacer que `topologicalSort(nodes []CascadeNode) ([]CascadeNode, error)` llame a `topologicalLevels(nodes)` y aplane las capas en un solo `[]CascadeNode`.
+3. En `runCascadeWave`:
+   - Reemplazar la llamada a `buildDependentGraphForRoots` por `buildDependentLevelsForRoots` (o llamar `topologicalLevels` sobre los nodos devueltos).
+   - Determinar `workers := GoTestHostSlots()` (automático según CPU y RAM vía `webtyp/device`; siempre `>= 1`).
+   - Proteger `publishedVersions`, `g.consoleOutput`, `g.recordCascadeFailuresForNode` y `g.clearCascadeFailuresForNode` con un `var mu sync.Mutex`.
+   - Para cada `level` en `levels`:
+     - Crear `levelEntries := make([]CascadeEntry, len(level))` y un semáforo `sem := make(chan struct{}, min(len(level), workers))` + `var wg sync.WaitGroup`.
+     - Lanzar cada nodo `(idx, node)` del nivel en su goroutine adquiriendo `sem`:
+       - Leer `bumps` desde `publishedVersions` bajo `mu`.
+       - Si `len(bumps) == 0`, asignar `levelEntries[idx] = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusSkipped, Detail: "no upstream bumps"}` y retornar.
+       - Ejecutar `processor(node, bumps, rootCause)` fuera del mutex (aquí ocurre el trabajo pesado en paralelo).
+       - Bajo `mu`: actualizar `publishedVersions`, llamar `recordCascadeFailuresForNode` o `clearCascadeFailuresForNode`, y guardar `levelEntries[idx]`.
+     - Tras `wg.Wait()`, añadir `levelEntries` a `report.Entries` en orden `0..len(level)-1` (100% determinista).
+
+**Commit de etapa 3:** `perf: parallelize cascade levels using webtyp/device GoTestHostSlots`
+
+---
+
+## Etapa 4 — Ola global del workspace por defecto (`go_workspace_wave.go` + `go_handler.go`)
 
 **Archivos:**
-- `cascade.go`
+- `go_workspace_wave.go` (nuevo)
 - `go_handler.go`
 
-### 4.1 Generalizar `cascade.go`
+### 4.1 `go_workspace_wave.go`
 
-1. Extraer `buildDependentGraphForRoots(rootModules map[string]bool, excludeDirs map[string]bool, searchPath string) ([]CascadeNode, error)`:
-   - Reutiliza `modfind.WorkspaceModules(searchPath)` filtrando cualquier módulo cuyo directorio esté en `excludeDirs` (o dentro de alguno de ellos) o cuyo `ModulePath` esté en `rootModules`.
-   - Ejecuta la clausura transitiva `collect(m, 0)` partiendo desde cada `m` en `rootModules` (en orden alfabético para determinismo).
-   - Aplica `foldChildSubmodules(transitive, moduleToDir)`.
-   - Incluye todos los `rootModules` en `inSet` para que cada nodo `CascadeNode.DependsOn` conserve las dependencias hacia cualquier raíz de la ola.
-   - Ordena con `topologicalSort(nodes)`.
-2. `BuildDependentGraph(rootModule, searchPath string)` delega en `buildDependentGraphForRoots(map[string]bool{rootModule: true}, map[string]bool{absRoot: true}, searchPath)`.
-3. Extraer `runCascadeWave(roots map[string]string, excludeDirs map[string]bool, rootCause, searchPath string) CascadeReport`:
-   - Llama `buildDependentGraphForRoots(rootSet, excludeDirs, searchPath)`.
-   - Pre-carga `publishedVersions` con todos los pares `modPath -> version` de `roots`.
-   - El bucle de procesamiento por nodo permanece intacto: cada dependiente externo recibe en `bumps` **todas** las versiones publicadas en la cadena + dependencias intermedias que necesita, en una sola ejecución.
-4. `RunCascade(rootModule, rootVersion, rootCause, searchPath string)` delega en `runCascadeWave(map[string]string{rootModule: rootVersion}, map[string]bool{absRoot: true}, rootCause, searchPath)`.
+1. `gitRepoTopLevel(dir string) string`: ejecuta `git -C <dir> rev-parse --show-toplevel` y devuelve `filepath.Clean(out)` (si falla, devuelve `filepath.Clean(dir)`).
+2. `buildWorkspacePublishWave(rootDir, searchPath string) (levels [][]CascadeNode, skippedActive []string, err error)`:
+   - Descubre todos los módulos en `searchPath` con `modfind.WorkspaceModules(searchPath)`.
+   - Agrupa por raíz de repo git (`top := gitRepoTopLevel(m.Dir)`): conserva solo el módulo raíz de cada repo (donde `filepath.Clean(m.Dir) == top`). Asegura que `absRoot` esté incluido aunque `searchPath` no lo liste.
+   - Para cada repo `(repoDir, modPath)`:
+     - Determina si necesita publicación: `_, why := publishedTag(repoDir)` (`why != ""`) **O** tiene algún `replace` externo vía `directExternalReplaces(repoDir)`.
+     - Si no necesita publicación, omitir (si luego depende de algo publicado, lo atenderá la cascada consolidada al final).
+     - Si `repoDir != absRoot && CodejobPhaseOf(repoDir) == PhaseRunning`: añadir `dependentDisplayName(repoDir)` a `skippedActive` y omitir.
+     - Validar pre-flight que `directExternalReplaces(repoDir)` no apunte a directorios sin `go.mod` (error `errReplaceTargetMissing`).
+     - Añadir a `waveNodes[modPath] = CascadeNode{Dir: repoDir, ModulePath: modPath}`.
+   - Para cada nodo de `waveNodes`, calcular sus `DependsOn` dentro de `waveNodes`:
+     - Unión de `g.getModuleDependencies(dir)` y `directExternalReplaces(dir)` (para raíz y `findSubModuleDirs(dir)`), filtrada a módulos presentes en `waveNodes` y distintos de sí mismo.
+   - Ordenar con `topologicalLevels(nodes)`. Si hay ciclo, retornar `fmt.Errorf("%s: %w", errReplaceCyclePrefix, err)`.
+3. `publishWorkspaceWave(message string, skipTests, skipRace, skipVerify bool, searchPath string) (published []publishedModule, failed []string, blocked []string, rootTag string, err error)`:
+   - Llamar `levels, skippedActive, err := g.buildWorkspacePublishWave(g.rootDir, searchPath)`.
+   - Si `err != nil`, retornar error.
+   - Imprimir skipped por `codejob`: `⏭ <name> (codejob session active)`.
+   - Calcular total de nodos y `workers := GoTestHostSlots()`. Imprimir encabezado compacto:
+     `📋 Workspace wave: <total> repos in <len(levels)> levels (workers: <workers>)`
+   - Mantener `failedByMod := map[string]string{}` (protegido con `sync.Mutex`) para propagar corte de rama solo a dependientes de un nodo fallido/bloqueado.
+   - Para cada nivel en `levels`:
+     - Ejecutar el nivel en paralelo con `min(len(level), workers)` workers:
+       - Verificar bajo `mu` si algún `dep` en `node.DependsOn` está en `failedByMod`: si sí, marcar `node.ModulePath` en `failedByMod`, añadir a `blocked` e imprimir `📦 <name> → skipped (upstream failed: <dep>) ⏭`.
+       - Si no, publicar el repo usando un `depHandler` con `isChainDependency = true`, `skipDependents = true`, `skipBackup = true`, salida capturada (1 línea en éxito, `writeGateLog` + línea `❌ (log: ...)` en fallo), manejando el caso de tag local sin pushear (`!hasPending && existingTag != ""`), y esperando con `g.WaitForVersionAvailable(node.ModulePath, tag)`.
+       - Si el nodo es `absRoot`, guardar `rootTag = tag`.
+       - Nota: si el nodo actual es `absRoot` y `g.git` ya estaba inyectado (ej. `MockGitClient` en tests), usar `g.git` para `absRoot` y `gitmod.NewGit()` para el resto de repos!
+   - Al terminar todos los niveles, retornar `published, failed, blocked, rootTag, nil`.
 
-### 4.2 Conectar en `go_handler.go`
+### 4.2 Integrar en `go_handler.go`
 
-En el paso 6 de `Go.Push` (`if !skipDependents && createdTag != ""`):
-- Construir `roots := map[string]string{modulePath: createdTag}` y `excludeDirs := map[string]bool{absRoot: true}`.
-- Añadir cada elemento `p` de `chainPublished` (`roots[p.modulePath] = p.tag`, `excludeDirs[p.dir] = true`).
-- Añadir también los submódulos publicables de la raíz (los que `publishSubmoduleTags` tageó) a `roots`.
-- Llamar a `g.runCascadeWave(roots, excludeDirs, message, searchPath)` una sola vez (en lugar de `g.cascade` + `g.cascadeSubmodules` por separado).
-- Verificar que todos los tests de `tests/replace_chain_test.go`, `tests/own_replaces_test.go`, `tests/cascade_test.go` y `tests/go_selfdep_test.go` pasen en verde.
+En `Go.Push`:
+- Cuando `!skipTag && !skipDependents && tag == "" && !g.keepReplaces && !g.isChainDependency && g.ModExists()`:
+  1. Llamar `published, failed, blocked, rootTag, err := g.publishWorkspaceWave(message, skipTests, skipRace, skipVerify, searchPath)`.
+  2. Si `err != nil`, retornar `gitmod.PushResult{}, err`.
+  3. Si `len(published) > 0`:
+     - Construir `roots` y `excludeDirs` con todos los módulos de `published` (y submódulos publicables de cada uno que tengan tag en HEAD).
+     - Ejecutar **una única `g.runCascadeWave(roots, excludeDirs, message, searchPath)`**.
+  4. Ejecutar `g.backup.Run()` (si `!skipBackup`) y `g.printAllBehindCascadeFailures()` (si `!skipBackup`).
+  5. Si `len(failed) > 0`: retornar error resumiendo publicados, fallidos y bloqueados (sin revertir los repos sanos ya publicados).
+  6. Si `len(published) == 0`: retornar `gitmod.PushResult{Summary: "Nothing to push"}, nil`.
+  7. Retornar `gitmod.PushResult{Summary: fmt.Sprintf("✅ Workspace wave: %d published", len(published)), Tag: rootTag}, nil`.
+- Cuando `skipDependents == true` (`--no-cascade`) o `tag != ""`: se mantiene exactamente el flujo focalizado del repo actual + `publishReplaceChain`.
 
-**Commit de etapa 4:** `feat: run single consolidated cascade wave for multi-repo replace chain`
+**Commit de etapa 4:** `feat: publish workspace wave in parallel topological levels by default`
 
 ---
 
-## Etapa 5 — Documentación y verificación final
+## Etapa 5 — Documentación y uso CLI
 
 **Archivos:**
-- `docs/GOPUSH.md` (en inglés): documentar la publicación automática en orden jerárquico de `replace` locales (pre-flight, orden topológico hojas → raíz, reuso del mensaje, tag explícito solo en raíz, salida compacta y cascada consolidada al final).
-- `docs/ARCHITECTURE.md` (en inglés): actualizar para cumplir las 4 secciones de arquitectura de `devflow`, mencionando `go_replaces_chain.go` y `runCascadeWave` en `cascade.go`.
-- `README.md` (en inglés): actualizar la línea de `gopush` para reflejar la publicación automática por orden de dependencias `replace` y eliminar el bloque obsoleto `## Roadmap` que enlaza a `docs/PLAN.md` (documentación permanente nunca enlaza `docs/PLAN.md`).
+- `cmd/gopush/main.go`: actualizar `usage()` indicando que `gopush 'msg'` publica toda la ola pendiente del workspace en niveles topológicos paralelos (concurrencia automática vía `webtyp/device`) + una sola cascada consolidada, y que `--no-cascade` o un `[tag]` explícito limitan la publicación al repo actual.
+- `docs/GOPUSH.md`: documentar la ola paralela del workspace por defecto, el corte por rama en fallos, el gate rápido de cascada (`-skip-race -no-badges` con cache) y `GOPROXY=direct`.
+- `docs/ARCHITECTURE.md`: añadir `go_workspace_wave.go` y la integración con `GoTestHostSlots()` (`webtyp/device`).
+- `README.md`: actualizar la línea de `gopush` y `gotest` (`-skip-race`, `-no-badges`).
 
-**Commit de etapa 5:** `docs: update GOPUSH, ARCHITECTURE and README for replace chain publish`
+**Commit de etapa 5:** `docs: update gopush CLI usage and docs for parallel workspace wave`
 
 ---
 
@@ -485,11 +372,11 @@ En el paso 6 de `Go.Push` (`if !skipDependents && createdTag != ""`):
 
 | Etapa | Foco | Archivos principales |
 |---|---|---|
-| 1 | Diagrama de flujo y contratos | `docs/diagrams/GOPUSH_FLOW.md` |
-| 2 | Tests rojos (TDD) y ajuste de contrato | `tests/replace_chain_test.go`, `tests/own_replaces_test.go` |
-| 3 | Grafo de `replace` y publicación en cadena | `go_replaces_chain.go`, `go_handler.go` |
-| 4 | Cascada consolidada multi-raíz | `cascade.go`, `go_handler.go` |
-| 5 | Documentación y verificación final | `docs/GOPUSH.md`, `docs/ARCHITECTURE.md`, `README.md` |
+| 1 | Diagrama y tests rojos (TDD) | `docs/diagrams/GOPUSH_FLOW.md`, `tests/workspace_wave_test.go` |
+| 2 | `GOPROXY=direct`, cache de versiones y gate rápido | `gotest.go`, `cmd/gotest/main.go`, `go_handler.go`, `go_mod.go` |
+| 3 | Paralelismo automático por niveles en cascada | `cascade.go` |
+| 4 | Ola global del workspace por defecto | `go_workspace_wave.go`, `go_handler.go` |
+| 5 | Documentación y uso CLI | `cmd/gopush/main.go`, `docs/GOPUSH.md`, `docs/ARCHITECTURE.md`, `README.md` |
 
 ---
 
@@ -507,6 +394,6 @@ gotest
 
 Criterios de aceptación:
 - `gotest` termina con exit code `0` (vet, style, stdlib, race, coverage).
-- `grep -rn "TestOwnReplaces_UnpublishedModuleRefusesToTag\|TestOwnReplaces_TestModuleUnpublishedRefusesToTag" tests/` → vacío.
+- `grep -rn '"-no-cache"' go_handler.go` → vacío en `UpdateDependentModule`.
 - `grep -rn "docs/PLAN.md" README.md docs/GOPUSH.md docs/ARCHITECTURE.md` → vacío.
 - `git diff --stat main` muestra únicamente los archivos previstos en la tabla de etapas.

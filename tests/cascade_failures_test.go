@@ -271,3 +271,48 @@ func TestCascadeFailures_GopushShowsBehind(t *testing.T) {
 		t.Errorf("expected 'github.com/test/b needs webtyp.com/storage@v0.1.18' in output, got:\n%s", fullOutput)
 	}
 }
+
+func TestCascadeFailures_GotestConsolidatesAndUsesTilde(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no home dir")
+	}
+	tmp := t.TempDir()
+	bDir := testWriteModule(t, tmp, "pdf")
+	goModContent := "module webtyp.com/pdf\n\ngo 1.20\n\nrequire (\n\twebtyp.com/color v0.1.2\n\twebtyp.com/model v0.2.34\n)\n"
+	_ = os.WriteFile(filepath.Join(bDir, "go.mod"), []byte(goModContent), 0644)
+
+	absBDir, _ := filepath.Abs(bDir)
+	ledgerFile := filepath.Join(tmp, "cascade_failures.json")
+	rawReason := "tests failed: command failed in " + home + "/Dev/Project/webtyp/pdf: gotest -t 60 -no-cache"
+	initialEntries := []devflow.CascadeFailure{
+		{Dir: absBDir, Module: "webtyp.com/pdf", Dependency: "webtyp.com/color", Version: "v0.1.18", Reason: rawReason, Date: "2026-12-16"},
+		{Dir: absBDir, Module: "webtyp.com/pdf", Dependency: "webtyp.com/model", Version: "v0.2.35", Reason: rawReason, Date: "2026-12-16"},
+	}
+	data, _ := json.MarshalIndent(initialEntries, "", "  ")
+	_ = os.WriteFile(ledgerFile, data, 0644)
+
+	g := newCascadeHandler(t, bDir)
+	g.SetCascadeLedger(ledgerFile)
+
+	var lines []string
+	g.SetConsoleOutput(func(s string) { lines = append(lines, s) })
+
+	_, _ = g.Test(devflow.TestOptions{NoCache: true, SkipRace: true, Args: []string{"-list", ".*"}})
+
+	var behindLines []string
+	for _, l := range lines {
+		if strings.Contains(l, "behind") {
+			behindLines = append(behindLines, l)
+		}
+	}
+	if len(behindLines) != 1 {
+		t.Fatalf("expected 1 consolidated behind line for same dir, got %d:\n%s", len(behindLines), strings.Join(behindLines, "\n"))
+	}
+	if strings.Contains(behindLines[0], home) {
+		t.Errorf("behind line must shorten home path with ~, got:\n%s", behindLines[0])
+	}
+	if !strings.Contains(behindLines[0], "webtyp.com/color") || !strings.Contains(behindLines[0], "webtyp.com/model") {
+		t.Errorf("behind line must list both deps, got:\n%s", behindLines[0])
+	}
+}

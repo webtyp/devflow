@@ -860,6 +860,9 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 			line += fmt.Sprintf(" (log: %s)", p)
 		}
 		g.consoleOutput(line)
+		if cause != "" {
+			return CascadeOutcome{}, fmt.Errorf("tests failed: %s", cause)
+		}
 		return CascadeOutcome{}, fmt.Errorf("tests failed: %w", err)
 	}
 
