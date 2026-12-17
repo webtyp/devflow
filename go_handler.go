@@ -32,6 +32,7 @@ type Go struct {
 	isCascadeDependent    bool
 	isChainDependency     bool
 	keepReplaces          bool // publish with a local replace of an unpublished module (gopush --keep-replaces)
+	workspaceWave         bool // opt-in: publish all unpublished repos in workspace (gopush --workspace)
 	verifiedMu            sync.Mutex
 	verifiedVersions      map[string]bool
 }
@@ -127,6 +128,11 @@ func NewGo(gitHandler gitmod.GitClient) (*Go, error) {
 }
 
 // SetRetryConfig sets the retry configuration for network operations
+// SetWorkspaceWave enables publishing all unpublished repos across the workspace in one wave.
+func (g *Go) SetWorkspaceWave(enabled bool) {
+	g.workspaceWave = enabled
+}
+
 func (g *Go) SetRetryConfig(delay time.Duration, attempts int) {
 	g.retryDelay = delay
 	g.retryAttempts = attempts
@@ -316,7 +322,7 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 
 	summary := []string{}
 
-	workspaceWave := !skipTag && !skipDependents && tag == "" && !g.keepReplaces && !g.isChainDependency && g.ModExists()
+	workspaceWave := g.workspaceWave && !skipTag && !skipDependents && tag == "" && !g.keepReplaces && !g.isChainDependency && g.ModExists()
 
 	// 0. Early exit if nothing to push
 	hasPending, _ := g.git.HasPendingChanges()

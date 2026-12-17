@@ -107,6 +107,7 @@ func TestWorkspaceWave_SkipsReTestingUnchangedFailedGate(t *testing.T) {
 
 	defer testChdir(t, app)()
 	g, _ := newRealGoForDir(t, app)
+	g.SetWorkspaceWave(true)
 	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
 		return devflow.CascadeOutcome{Status: devflow.CascadeStatusSkipped}, nil
 	})
@@ -154,6 +155,7 @@ func TestWorkspaceWave_SkipsUnrelatedRepoWithBrokenReplace(t *testing.T) {
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
 	g, lines := newRealGoForDir(t, app)
+	g.SetWorkspaceWave(true)
 	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
 		return devflow.CascadeOutcome{Status: devflow.CascadeStatusSkipped}, nil
 	})

@@ -22,11 +22,9 @@ gopush 'commit message' [tag]
 
 0. **CODEJOB protection**: `gopush` rejects publishing if there is an active `CODEJOB` session in the repo's `.env`, as publishing would move the base branch under the agent.
 1. Verifies `go.mod`
-2. **Workspace wave by default** (when no `[tag]`, `--no-cascade`, or `--keep-replaces` is passed):
-   - Discovers all unpublished Go repositories across the workspace (`modfind.WorkspaceModules`, grouped by git repo root), skipping repos with an active `CODEJOB` session (`running`).
-   - Builds the global dependency DAG in topological levels (`topologicalLevels`) and executes each level in parallel bounded by `GoTestHostSlots()` (`webtyp/device`).
-   - On failure, cuts only the affected dependency branch (saving full output to `/tmp/gopush-gate-<name>.log`) while allowing independent branches to complete, then returns a summary of published, failed, and blocked repos.
-   - Passing `--no-cascade` or an explicit `[tag]` limits publishing to the current repo and its `replace` chain (`publishReplaceChain`).
+2. **Hierarchical local `replace` chain** (default) or **Workspace wave** (`--workspace`):
+   - **Default (`gopush 'msg'`):** publishes only the current repo and its own unpublished local `replace` chain (`publishReplaceChain`), then runs a single parallel `runCascadeWave` for modules that depend on them.
+   - **Workspace wave (`gopush --workspace 'msg'`):** discovers all unpublished Go repositories across the workspace (`modfind.WorkspaceModules`, grouped by git repo root), skips repos with an active `CODEJOB` session (`running`) or broken external replaces, executes topological levels in parallel bounded by `GoTestHostSlots()` (`webtyp/device`), cuts only the affected `replace` branch on failure (saving full output to `/tmp/gopush-gate-<name>.log`), and runs one consolidated cascade at the end.
 3. **Fast cascade gate & direct proxy**:
    - `WaitForVersionAvailable` and `go get` use `GOPROXY=direct`, and `verifiedVersions` caches each verified `module@tag` per wave.
    - Dependent updates run `gotest -t 60 -skip-race -no-badges` with Go's build cache active, while directly edited repos in the wave still run full `gotest` with `-race` and badges.

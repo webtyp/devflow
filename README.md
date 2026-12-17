@@ -8,7 +8,7 @@ Complete Go development automation: project init, testing, versioning, updates, 
 
 - **[gonew](docs/GONEW.md)** - Initialize new Go projects
 - **[gotest](docs/GOTEST.md)** - Run tests, vet, style checks, race detection, coverage, badges, and security pentest gate (`gotest -pentest`, `-skip-race`, `-no-badges`)
-- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: publishes all unpublished workspace repos in parallel topological levels (`webtyp/device`) with a single consolidated cascade (or scoped to the current repo with `--no-cascade` / `[tag]`), using `GOPROXY=direct` and fast cascade gates (`-skip-race -no-badges`).
+- **[gopush](docs/GOPUSH.md)** - Automated publish workflow: publishes the current module and its unpublished local `replace` chain with a parallel consolidated cascade (or all unpublished workspace repos with `--workspace`), using `GOPROXY=direct`, fast cascade gates (`-skip-race -no-badges`), and failed-gate caching.
 - **[devbackup](docs/DEVBACKUP.md)** - Configure and execute automated backups
 - **[badges](docs/BADGES.md)** - Generate SVG badges for README (test status, coverage, etc.)
 - **[goinstall](docs/GOINSTALL.md)** - Install all devflow commands at once

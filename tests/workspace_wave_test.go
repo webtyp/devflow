@@ -33,6 +33,7 @@ func TestWorkspaceWave_PublishesAllUnpublishedReposInOneWave(t *testing.T) {
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
 	g, _ := newRealGoForDir(t, app)
+	g.SetWorkspaceWave(true)
 
 	var mu sync.Mutex
 	calls := map[string][]gitmod.DepBump{}
@@ -124,6 +125,7 @@ func TestWorkspaceWave_FailureCutsOnlyAffectedBranch(t *testing.T) {
 
 	defer testChdir(t, good)()
 	g, _ := newRealGoForDir(t, good)
+	g.SetWorkspaceWave(true)
 	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
 		return devflow.CascadeOutcome{Status: devflow.CascadeStatusSkipped}, nil
 	})
@@ -168,6 +170,7 @@ func TestWorkspaceWave_SkipsActiveCodejobReposInWorkspace(t *testing.T) {
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
 	g, lines := newRealGoForDir(t, app)
+	g.SetWorkspaceWave(true)
 	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
 		return devflow.CascadeOutcome{Status: devflow.CascadeStatusSkipped}, nil
 	})
@@ -200,6 +203,7 @@ func TestWorkspaceWave_NoCascadePublishesOnlyCurrentAndItsReplaces(t *testing.T)
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
 	g, _ := newRealGoForDir(t, app)
+	g.SetWorkspaceWave(true)
 
 	if _, err := g.Push("feat: only here", "", true, true, true, true, false, false, root); err != nil {
 		t.Fatalf("Push failed: %v", err)
@@ -210,6 +214,43 @@ func TestWorkspaceWave_NoCascadePublishesOnlyCurrentAndItsReplaces(t *testing.T)
 	}
 	if strings.Contains(remoteTags(t, unrelatedRemote), "v0.2.1") {
 		t.Errorf("unrelated must NOT be published when skipDependents=true")
+	}
+}
+
+func TestGoPush_DefaultPublishesOnlyCurrentRepoAndItsReplaces(t *testing.T) {
+	root := t.TempDir()
+	app, appRemote := initChainRepo(t, root, "app", "github.com/test/app", "", "v0.1.0")
+	unrelated, unrelatedRemote := initChainRepo(t, root, "unrelated", "github.com/test/unrelated", "", "v0.2.0")
+	initChainRepo(t, root, "unrelated_consumer", "github.com/test/unrelated_consumer",
+		"module github.com/test/unrelated_consumer\n\ngo 1.20\n\nrequire github.com/test/unrelated v0.2.0\n", "v0.3.0")
+
+	_ = os.WriteFile(filepath.Join(app, "edit.go"), []byte("package app\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(unrelated, "edit.go"), []byte("package unrelated\n"), 0o644)
+
+	goCommandsMocked(t)
+	defer testChdir(t, app)()
+	g, _ := newRealGoForDir(t, app)
+
+	var cascadeCalls []string
+	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
+		cascadeCalls = append(cascadeCalls, node.ModulePath)
+		return devflow.CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v0.3.1"}, nil
+	})
+	defer g.SetCascadeProcessFn(nil)
+
+	// Default Push (workspaceWave=false, skipDependents=false): must ONLY publish app and never touch unrelated.
+	if _, err := g.Push("feat: only app", "", true, true, false, true, false, false, root); err != nil {
+		t.Fatalf("Push failed: %v", err)
+	}
+
+	if !strings.Contains(remoteTags(t, appRemote), "v0.1.1") {
+		t.Errorf("app must publish v0.1.1; got %s", remoteTags(t, appRemote))
+	}
+	if strings.Contains(remoteTags(t, unrelatedRemote), "v0.2.1") {
+		t.Errorf("unrelated repo must NOT be published by default gopush in app")
+	}
+	if len(cascadeCalls) != 0 {
+		t.Errorf("unrelated_consumer must NOT be cascaded when publishing app; got %v", cascadeCalls)
 	}
 }
 

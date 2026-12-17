@@ -12,21 +12,22 @@ import (
 func main() {
 	devflow.MaybeRunStyleTool()
 	usage := func() {
-		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: publish workspace wave in parallel topological levels + consolidated cascade
+		fmt.Fprintf(os.Stderr, `gopush - Complete Go project workflow: auto-publish local replace chain + test + git push + consolidated cascade
 
 Usage:
     gopush 'commit message' [tag]
 
 Arguments:
-    message    Commit message (required; reused for all unpublished workspace repos)
-    tag        Tag name for the current module (optional; limits publishing to the
-               current module and its replace chain instead of the full workspace wave)
+    message    Commit message (required; reused for unpublished local replace dependencies)
+    tag        Tag name for the current module (optional, auto-generated if not provided)
 
 Examples:
     gopush 'feat: new feature'
     gopush 'fix: bug' 'v1.2.3'
+    gopush --workspace 'feat: publish whole workspace wave'
 
 Flags:
+    --workspace       Publish all unpublished repos in the workspace in parallel topological levels + 1 cascade
     --no-cascade      Publish this module (and its replace chain) only; skip dependent cascade
     --cascade-only    Publish nothing; update dependents to the version already tagged at HEAD
                       (recovers a cascade that did not run). No message needed.
@@ -40,6 +41,7 @@ Flags:
 	var noCascade bool
 	var keepReplaces bool
 	var cascadeOnly bool
+	var workspaceWave bool
 	filteredArgs := []string{os.Args[0]}
 	for _, arg := range os.Args[1:] {
 		switch arg {
@@ -51,6 +53,8 @@ Flags:
 			keepReplaces = true
 		case "--cascade-only":
 			cascadeOnly = true
+		case "--workspace":
+			workspaceWave = true
 		default:
 			filteredArgs = append(filteredArgs, arg)
 		}
@@ -91,6 +95,7 @@ Flags:
 	}
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(keepReplaces)
+	goHandler.SetWorkspaceWave(workspaceWave)
 
 	if cascadeOnly {
 		summary, err := goHandler.CascadeHead("")
