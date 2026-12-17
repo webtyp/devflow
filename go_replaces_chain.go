@@ -229,13 +229,20 @@ func (g *Go) publishReplaceChain(message string, skipTests, skipRace, skipVerify
 			}
 			tag = existingTag
 		} else {
+			if reason, logPath, ok := loadGateFailure(node.Dir); ok {
+				g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (cached, log: %s)", depName, reason, logPath))
+				return published, formatChainStopError(published, depName, fmt.Errorf("%s", reason), logPath, nodes[i+1:], g.rootDir)
+			}
 			res, err := depHandler.Push(message, "", skipTests, skipRace, true, true, false, skipVerify, searchPath)
 			if err != nil {
 				logContent := captured.String() + "\n" + err.Error()
 				logPath := writeGateLog(depName, logContent)
-				g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (log: %s)", depName, extractFirstFailure(logContent), logPath))
+				reason := extractFirstFailure(logContent)
+				recordGateFailure(node.Dir, reason, logPath)
+				g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (log: %s)", depName, reason, logPath))
 				return published, formatChainStopError(published, depName, err, logPath, nodes[i+1:], g.rootDir)
 			}
+			clearGateFailure(node.Dir)
 			tag = res.Tag
 		}
 

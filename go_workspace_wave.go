@@ -267,17 +267,28 @@ func (g *Go) publishWorkspaceWave(message string, skipTests, skipRace, skipVerif
 					}
 					tag = existingTag
 				} else {
+					if reason, logPath, ok := loadGateFailure(node.Dir); ok {
+						mu.Lock()
+						failedByMod[node.ModulePath] = depName
+						mu.Unlock()
+						g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (cached, log: %s)", depName, reason, logPath))
+						results[idx] = waveNodeResult{failed: fmt.Sprintf("%s (log: %s)", depName, logPath)}
+						return
+					}
 					res, pushErr := depHandler.Push(message, "", skipTests, skipRace, true, true, false, skipVerify, searchPath)
 					if pushErr != nil {
 						logContent := captured.String() + "\n" + pushErr.Error()
 						logPath := writeGateLog(depName, logContent)
+						reason := extractFirstFailure(logContent)
+						recordGateFailure(node.Dir, reason, logPath)
 						mu.Lock()
 						failedByMod[node.ModulePath] = depName
 						mu.Unlock()
-						g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (log: %s)", depName, extractFirstFailure(logContent), logPath))
+						g.consoleOutput(fmt.Sprintf("📦 %s → %s ❌ (log: %s)", depName, reason, logPath))
 						results[idx] = waveNodeResult{failed: fmt.Sprintf("%s (log: %s)", depName, logPath)}
 						return
 					}
+					clearGateFailure(node.Dir)
 					tag = res.Tag
 				}
 

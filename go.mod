@@ -40,3 +40,5 @@ require (
 	webtyp.com/unixid v0.3.6 // indirect
 	webtyp.com/webauthn v0.1.35 // indirect
 )
+
+replace webtyp.com/git => ../git

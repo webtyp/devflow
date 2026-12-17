@@ -544,6 +544,9 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		if err != nil {
 			return gitmod.PushResult{}, fmt.Errorf("push workflow failed: %w", err)
 		}
+		if pushResult.Tag == "" && pushResult.Summary != "No changes to commit" {
+			return gitmod.PushResult{}, fmt.Errorf("push completed without creating a tag (summary: %s)", pushResult.Summary)
+		}
 	}
 	summary = append(summary, pushResult.Summary)
 
