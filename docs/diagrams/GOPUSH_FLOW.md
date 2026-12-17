@@ -32,6 +32,9 @@ cascade coordinator** (topological order, one commit+tag per module per wave).
 | Explicit tag and message: message reused on deps with changes; explicit tag applies only to root; clean dep with unpushed local tag only pushes the tag | [`TestReplaceChain_ExplicitTagAppliesOnlyToRoot`](../../tests/replace_chain_test.go), [`TestReplaceChain_UnpushedLocalTagPushesWithoutNewCommit`](../../tests/replace_chain_test.go) |
 | Mid-chain failure and compact output: if a dep fails tests, stops chain, saves log to `/tmp/gopush-gate-<name>.log`, and reports published, failed, and pending; on success emits one compact line per repo | [`TestReplaceChain_MidChainFailureStopsAndReports`](../../tests/replace_chain_test.go) |
 | Consolidated cascade: all published modules in the chain trigger a single cascade at the end; a shared external dependent receives all bumps together in one call | [`TestReplaceChain_ConsolidatedCascadeSinglePass`](../../tests/replace_chain_test.go) |
+| Workspace wave by default (`gopush 'msg'` without `--no-cascade` or explicit tag): discovers all unpublished repos in workspace, skips active `codejob` sessions, builds global DAG by levels (`topologicalLevels`), runs each level in parallel via `GoTestHostSlots()` (`webtyp/device`), cuts only affected branch on failure, and triggers a single consolidated `runCascadeWave` at the end | [`tests/workspace_wave_test.go`](../../tests/workspace_wave_test.go) |
+| Fast cascade gate: `gotest -t 60 -skip-race -no-badges` (with Go cache active) | [`TestCascadeGate_UsesFastGotestFlags`](../../tests/workspace_wave_test.go) |
+| `WaitForVersionAvailable` and `go get` use `GOPROXY=direct`, and `verifiedVersions` avoids re-verifying the same `module@tag` within a wave | [`TestWaitForVersionAvailable_UsesDirectProxyAndCachesPerWave`](../../tests/workspace_wave_test.go) |
 
 ## Main pipeline
 
@@ -82,6 +85,9 @@ flowchart TD
 - Graph rules: cycles abort with an explicit error before anything is
   published; `MaxCascadeDepth = 10` topological levels
   ([`TestBuildDependentGraph_CycleIsAnError`, `TestBuildDependentGraph_DepthLimit`](../../tests/cascade_test.go)).
+- Workspace wave by default (`gopush 'msg'` without `--no-cascade` or explicit tag): discovers all unpublished repos in the workspace, skips active `codejob` sessions, builds the global DAG by levels (`topologicalLevels`), executes each level in parallel via `GoTestHostSlots()` (`webtyp/device`), cuts only the affected branch on failure, and triggers a single consolidated `runCascadeWave` at the end.
+- Fast cascade gate: `gotest -t 60 -skip-race -no-badges` (with Go cache active).
+- `WaitForVersionAvailable` and `go get` use `GOPROXY=direct`, and `verifiedVersions` avoids re-verifying the same `module@tag` within a wave.
 
 ## Per-node cascade processing
 
