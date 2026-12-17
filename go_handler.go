@@ -316,12 +316,14 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 
 	summary := []string{}
 
+	workspaceWave := !skipTag && !skipDependents && tag == "" && !g.keepReplaces && !g.isChainDependency && g.ModExists()
+
 	// 0. Early exit if nothing to push
 	hasPending, _ := g.git.HasPendingChanges()
 	if !hasPending && skipTag {
 		return gitmod.PushResult{Summary: "Nothing to push"}, nil
 	}
-	if !hasPending && g.headTagged() {
+	if !workspaceWave && !hasPending && g.headTagged() {
 		hasUnpublishedChain := false
 		if !skipTag && !g.keepReplaces && !g.isChainDependency && g.ModExists() {
 			nodes, err := buildUnpublishedReplaceGraph(g.rootDir)
@@ -387,6 +389,68 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 		if err := g.Verify(); err != nil {
 			return gitmod.PushResult{}, fmt.Errorf("go mod verify failed: %w", err)
 		}
+	}
+
+	// 1.2 Workspace wave by default: publish all unpublished workspace repos in parallel topological levels + 1 consolidated cascade
+	if workspaceWave {
+		published, failed, blocked, rootTag, err := g.publishWorkspaceWave(message, skipTests, skipRace, skipVerify, searchPath)
+		if err != nil {
+			return gitmod.PushResult{}, err
+		}
+
+		if len(published) > 0 {
+			roots := make(map[string]string, len(published))
+			excludeDirs := make(map[string]bool, len(published))
+			for _, p := range published {
+				if p.modulePath != "" && p.tag != "" {
+					roots[p.modulePath] = p.tag
+				}
+				if p.dir != "" {
+					excludeDirs[p.dir] = true
+				}
+				subHandler := &Go{rootDir: p.dir}
+				for _, sub := range subHandler.publishableSubmodules(p.modulePath) {
+					if p.tag != "" && subHandler.hasHeadTag(sub.rel+"/"+p.tag) {
+						roots[sub.modulePath] = p.tag
+					}
+				}
+			}
+			g.runCascadeWave(roots, excludeDirs, message, searchPath)
+		}
+
+		if !skipBackup {
+			_, _ = g.backup.Run()
+			g.printAllBehindCascadeFailures()
+		}
+
+		if len(failed) > 0 {
+			var pubNames []string
+			for _, p := range published {
+				pubNames = append(pubNames, dependentDisplayName(p.dir))
+			}
+			return gitmod.PushResult{}, fmt.Errorf("workspace wave partial failure: published=[%s], failed=[%s], blocked=[%s]",
+				strings.Join(pubNames, ", "), strings.Join(failed, ", "), strings.Join(blocked, ", "))
+		}
+
+		if len(published) == 0 {
+			if !hasPending && g.headTagged() {
+				ht := g.headTag()
+				modPath, _ := g.GetModulePath()
+				if len(g.missingSubmoduleTags(modPath, ht)) > 0 {
+					created, subErr := g.publishSubmoduleTags(modPath, ht)
+					if subErr != nil {
+						return gitmod.PushResult{}, subErr
+					}
+					if err := g.cascadeSubmodules(modPath, ht, searchPath); err != nil {
+						return gitmod.PushResult{Summary: fmt.Sprintf("✅ Submodule tags: %s, Warning: failed to scan submodule dependents: %v", strings.Join(created, ", "), err), Tag: ht}, nil
+					}
+					return gitmod.PushResult{Summary: "✅ Submodule tags: " + strings.Join(created, ", "), Tag: ht}, nil
+				}
+			}
+			return gitmod.PushResult{Summary: "Nothing to push"}, nil
+		}
+
+		return gitmod.PushResult{Summary: fmt.Sprintf("✅ Workspace wave: %d published", len(published)), Tag: rootTag}, nil
 	}
 
 	// 1.4 Auto-publish unpublished local replace dependencies in topological order

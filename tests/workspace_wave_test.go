@@ -163,7 +163,7 @@ func TestWorkspaceWave_SkipsActiveCodejobReposInWorkspace(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(other, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(other, "docs", "PLAN.md"), []byte("---\nSTATUS: running\n---\n# Active plan\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(other, "docs", "PLAN.md"), []byte("---\nPLAN: \"test\"\nSTATUS: running\n---\n# Active plan\n"), 0o644)
 
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
