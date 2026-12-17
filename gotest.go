@@ -29,6 +29,7 @@ type TestOptions struct {
 	NoCache     bool     // add -count=1
 	RunAll      bool     // include the packages normally skipped
 	SkipStories bool     // omit E2E user stories (//go:build stories); false = run by default when present
+	SkipBadges  bool     // omit README badge regeneration
 	RunPentest  bool     // run E2E pentest stories (//go:build pentest) and govulncheck
 }
 
@@ -76,11 +77,11 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	}
 
 	// Full test suite (run all phases)
-	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories)
+	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories, opts.SkipBadges)
 }
 
 // runFullTestSuite executes the complete test suite (vet, race, cover, wasm, stories, badges)
-func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool) (string, error) {
+func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool, skipBadges bool) (string, error) {
 	// Check cache - if code hasn't changed since last successful test, return cached result
 	if !noCache {
 		cache := gitmod.NewTestCache(g.rootDir)
@@ -556,14 +557,16 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	}
 
 	// Badges
-	licenseType := "MIT"
-	goVer := GetGoVersion()
+	if !skipBadges {
+		licenseType := "MIT"
+		goVer := GetGoVersion()
 
-	bh := NewBadges()
-	bh.SetRootDir(g.rootDir)
-	bh.SetLog(g.log)
-	if err := bh.updateBadges("README.md", licenseType, goVer, testStatus, coveragePercent, raceStatus, vetStatus, true); err != nil {
-		g.log("Warning: failed to update badges:", err)
+		bh := NewBadges()
+		bh.SetRootDir(g.rootDir)
+		bh.SetLog(g.log)
+		if err := bh.updateBadges("README.md", licenseType, goVer, testStatus, coveragePercent, raceStatus, vetStatus, true); err != nil {
+			g.log("Warning: failed to update badges:", err)
+		}
 	}
 
 	// Save test cache on success (for gopush optimization)

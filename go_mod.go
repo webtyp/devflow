@@ -648,6 +648,13 @@ func extractModuleRef(line string) string {
 func (g *Go) WaitForVersionAvailable(modulePath, version string) error {
 	target := fmt.Sprintf("%s@%s", modulePath, version)
 
+	g.verifiedMu.Lock()
+	if g.verifiedVersions[target] {
+		g.verifiedMu.Unlock()
+		return nil
+	}
+	g.verifiedMu.Unlock()
+
 	maxRetries := g.retryAttempts
 	if maxRetries < 1 {
 		maxRetries = 1
@@ -659,8 +666,16 @@ func (g *Go) WaitForVersionAvailable(modulePath, version string) error {
 	}
 
 	for i := 0; i < maxRetries; i++ {
-		_, err := command.Run("go", "list", "-m", target)
+		cmd := command.Exec("go", "list", "-m", target)
+		cmd.Env = append(os.Environ(), "GOPROXY=direct")
+		_, err := cmd.CombinedOutput()
 		if err == nil {
+			g.verifiedMu.Lock()
+			if g.verifiedVersions == nil {
+				g.verifiedVersions = make(map[string]bool)
+			}
+			g.verifiedVersions[target] = true
+			g.verifiedMu.Unlock()
 			return nil
 		}
 		if i < maxRetries-1 {

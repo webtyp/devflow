@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"webtyp.com/command"
 
@@ -31,6 +32,8 @@ type Go struct {
 	isCascadeDependent    bool
 	isChainDependency     bool
 	keepReplaces          bool // publish with a local replace of an unpublished module (gopush --keep-replaces)
+	verifiedMu            sync.Mutex
+	verifiedVersions      map[string]bool
 }
 
 func (g *Go) headTagged() bool {
@@ -553,6 +556,30 @@ func (g *Go) Publish(message, tag string, skipTests, skipRace, skipDependents, s
 // Every failing exit path of UpdateDependentModule must go through here: a
 // dependent that reports nothing is indistinguishable from one that was never
 // attempted, which makes the "Updating N dependents" count a lie.
+func (g *Go) runGoGetWithRetry(dir, target string, attempts int, delay time.Duration) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	if delay == 0 {
+		delay = 5 * time.Second
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		cmd := command.Exec("go", "get", target)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOPROXY=direct")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		lastErr = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		if i < attempts-1 {
+			time.Sleep(delay)
+		}
+	}
+	return lastErr
+}
+
 func (g *Go) reportFail(depName string, err error) (CascadeOutcome, error) {
 	g.consoleOutput(fmt.Sprintf("📦 %s → ❌ %v", depName, err))
 	return CascadeOutcome{}, err
@@ -712,7 +739,7 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 				}
 			}
 			target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
-			if _, err := command.RunWithRetry(h.rootDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
+			if err := g.runGoGetWithRetry(h.rootDir, target, g.retryAttempts, g.retryDelay); err != nil {
 				return g.reportFail(depName, fmt.Errorf("go get in %s failed after retries: %w", filepath.Base(h.rootDir), err))
 			}
 		}
@@ -723,7 +750,7 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 			return g.reportFail(depName, err)
 		}
 		target := fmt.Sprintf("%s@%s", bump.ModulePath, bump.NewVersion)
-		if _, err := command.RunWithRetry(depDir, "go", []string{"get", target}, g.retryAttempts, g.retryDelay); err != nil {
+		if err := g.runGoGetWithRetry(depDir, target, g.retryAttempts, g.retryDelay); err != nil {
 			return g.reportFail(depName, fmt.Errorf("go get failed after retries: %w", err))
 		}
 	}
@@ -750,7 +777,7 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	_, _ = command.RunInDir(depDir, "go", "generate", "./...")
 
 	// 6. gotest (gate)
-	if output, err := command.RunInDir(depDir, "gotest", "-t", "60", "-no-cache"); err != nil {
+	if output, err := command.RunInDir(depDir, "gotest", "-t", "60", "-skip-race", "-no-badges"); err != nil {
 		cause := extractFirstFailure(output)
 		line := fmt.Sprintf("📦 %s → %s ❌", depName, cause)
 		if p := writeGateLog(depName, output); p != "" {

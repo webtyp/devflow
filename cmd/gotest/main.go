@@ -21,6 +21,8 @@ func main() {
 		fmt.Println("  -t N         Per-package timeout in seconds (default: 30)")
 		fmt.Println("  -no-cache    Force re-execution of tests, skipping cache")
 		fmt.Println("  -no-stories  Skip E2E user stories (//go:build stories); by default stories run when present")
+		fmt.Println("  -skip-race   Skip -race detector")
+		fmt.Println("  -no-badges   Skip README badge regeneration")
 		fmt.Println("  -pentest     Run E2E pentest stories (//go:build pentest) and govulncheck")
 		fmt.Println("  -all         Run all tests including integration tests (sets timeout to 60s)")
 		fmt.Println("  -tinygo      Compile the WASM suite with TinyGo instead of the Go toolchain")
@@ -48,6 +50,8 @@ func main() {
 	runAll := false
 	useTinygo := false
 	skipStories := false
+	skipRace := false
+	skipBadges := false
 	runPentest := false
 	var customArgs []string
 	args := os.Args[1:]
@@ -65,6 +69,10 @@ func main() {
 			noCache = true
 		} else if flag == "-no-stories" {
 			skipStories = true
+		} else if flag == "-skip-race" {
+			skipRace = true
+		} else if flag == "-no-badges" {
+			skipBadges = true
 		} else if flag == "-pentest" {
 			runPentest = true
 			noCache = true
@@ -105,7 +113,9 @@ func main() {
 		Timeout:     timeoutSec,
 		NoCache:     noCache,
 		RunAll:      runAll,
+		SkipRace:    skipRace,
 		SkipStories: skipStories,
+		SkipBadges:  skipBadges,
 		RunPentest:  runPentest,
 	})
 	if err != nil {
