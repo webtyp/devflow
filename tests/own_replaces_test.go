@@ -97,20 +97,22 @@ func TestOwnReplaces_PublishedModuleIsPinnedAndReplaceDropped(t *testing.T) {
 	}
 }
 
-func TestOwnReplaces_UnpublishedModuleRefusesToTag(t *testing.T) {
+func TestOwnReplaces_UnpublishedModuleAutoPublishes(t *testing.T) {
 	app, lib := ownReplacesWorkspace(t)
 	os.WriteFile(filepath.Join(lib, "wip.go"), []byte("package lib\n"), 0o644) // uncommitted work in lib
 	goCommandsMocked(t)
 	defer testChdir(t, app)()
 	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
 
-	_, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, "")
-	if err == nil || !strings.Contains(err.Error(), "github.com/test/lib") {
-		t.Fatalf("a replace of a module with unpublished work must refuse to tag, naming it; got %v", err)
+	if _, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, ""); err != nil {
+		t.Fatalf("Push must auto-publish lib and succeed: %v", err)
 	}
 	mod, _ := os.ReadFile("go.mod")
-	if !strings.Contains(string(mod), "replace github.com/test/lib") {
-		t.Error("a refused publish must leave go.mod untouched")
+	if strings.Contains(string(mod), "replace github.com/test/lib") {
+		t.Errorf("replace must be dropped after auto-publishing lib:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "github.com/test/lib v1.2.4") {
+		t.Errorf("app must pin newly published lib v1.2.4:\n%s", mod)
 	}
 }
 
@@ -196,7 +198,7 @@ func TestOwnReplaces_TestModuleReplaceIsPinned(t *testing.T) {
 	}
 }
 
-func TestOwnReplaces_TestModuleUnpublishedRefusesToTag(t *testing.T) {
+func TestOwnReplaces_TestModuleUnpublishedAutoPublishes(t *testing.T) {
 	app, lib := ownReplacesWorkspace(t)
 	tests := withTestModule(t, app)
 	// only tests/go.mod replaces lib: the root requires it at a real tag
@@ -206,12 +208,17 @@ func TestOwnReplaces_TestModuleUnpublishedRefusesToTag(t *testing.T) {
 	defer testChdir(t, app)()
 	g := newGoHandlerWithMockBackup(t, &MockGitClient{latestTag: "v0.0.0"})
 
-	_, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, "")
-	if err == nil || !strings.Contains(err.Error(), "github.com/test/lib") || !strings.Contains(err.Error(), "tests/go.mod") {
-		t.Fatalf("a replace in tests/go.mod of a module with unpublished work must refuse to tag, naming the module and the file; got %v", err)
+	if _, err := g.Push("feat", "v0.0.1", true, true, true, true, false, false, ""); err != nil {
+		t.Fatalf("Push must auto-publish lib from tests/go.mod and succeed: %v", err)
 	}
 	mod, _ := os.ReadFile(filepath.Join(tests, "go.mod"))
-	if !strings.Contains(string(mod), "replace github.com/test/lib => ../../lib") {
-		t.Error("a refused publish must leave tests/go.mod untouched")
+	if strings.Contains(string(mod), "replace github.com/test/lib") {
+		t.Errorf("tests/go.mod must drop replace of lib:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "github.com/test/lib v1.2.4") {
+		t.Errorf("tests/go.mod must pin newly published lib v1.2.4:\n%s", mod)
+	}
+	if !strings.Contains(string(mod), "replace github.com/test/app => ..") {
+		t.Errorf("tests/go.mod must keep self-replace:\n%s", mod)
 	}
 }
