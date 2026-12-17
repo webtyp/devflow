@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strings"
 )
 
 const (
@@ -25,10 +26,25 @@ func buildTagsArg(runAll bool) string {
 	return ""
 }
 
+func isBrowserTestPackage(pkgPath string) bool {
+	if hasElement(pkgPath, frontendFolder) {
+		return true
+	}
+	return pkgPath == browserMainDir ||
+		strings.HasSuffix(pkgPath, "/"+browserMainDir) ||
+		strings.Contains(pkgPath, "/"+browserMainDir+"/")
+}
+
 func (g *Go) runBrowserTests(dir string, runAll bool, timeoutSec int) (output string, failed bool) {
-	// A submodule with no browser-buildable tests (a stories/ module, all !wasm because it drives Chrome) has nothing
-	// to run here: skipped, never "no packages to test" counted as a failure.
-	pkgs, listed := g.listWasmTestPackages(dir, runAll)
+	// Only browser-side packages (frontend/, web/browser) run in headless Chrome (D26, each folder on its
+	// platform). Server tests and shared root packages already ran natively and may touch disk, env, or exec.
+	allPkgs, listed := g.listWasmTestPackages(dir, runAll)
+	var pkgs []string
+	for _, p := range allPkgs {
+		if isBrowserTestPackage(p) {
+			pkgs = append(pkgs, p)
+		}
+	}
 	if listed && len(pkgs) == 0 {
 		return "", false
 	}

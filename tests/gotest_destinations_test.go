@@ -178,6 +178,29 @@ func TestBrowserPass_SkipsRootWithoutBrowserTests(t *testing.T) {
 	}
 }
 
+// Server tests in tests/ without a !wasm build tag already ran in the native pass and must not be
+// executed in headless Chrome by the browser pass.
+func TestBrowserPass_SkipsServerTestsWithoutWasmTag(t *testing.T) {
+	dir, cleanup := testCreateGoModule("testbrowserservertests")
+	defer cleanup()
+	os.MkdirAll(filepath.Join(dir, "web", "browser"), 0755)
+	os.WriteFile(filepath.Join(dir, "web", "browser", "main.go"), []byte("package main\n"), 0644)
+	os.MkdirAll(filepath.Join(dir, "tests"), 0755)
+	os.WriteFile(filepath.Join(dir, "tests", "server_test.go"), []byte("package tests\n\nimport \"testing\"\n\nfunc TestServer(t *testing.T) {}\n"), 0644)
+
+	var browserRuns int
+	check := captureGoTest(t, dir, devflow.TestOptions{NoCache: true})
+	check(func(a []string) bool {
+		if len(a) > 0 && a[0] == "test" && hasArgs("-exec")(a) {
+			browserRuns++
+		}
+		return false
+	})
+	if browserRuns != 0 {
+		t.Fatalf("browser go test runs = %d, want 0 (tests/ is not a browser-side package)", browserRuns)
+	}
+}
+
 func TestSitecPass(t *testing.T) {
 	run := func(t *testing.T, withBrowser bool, sitecCmd func() *exec.Cmd) (summary string, logs string, sitecCalls int) {
 		t.Helper()
