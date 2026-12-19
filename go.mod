@@ -9,10 +9,10 @@ require (
 	honnef.co/go/tools v0.8.2
 	webtyp.com/command v0.0.4
 	webtyp.com/context v0.0.25
-	webtyp.com/device v0.1.3
+	webtyp.com/device v0.1.5
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.12
-	webtyp.com/keyring v0.2.12
+	webtyp.com/keyring v0.2.13
 	webtyp.com/lang v0.1.25
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.57
@@ -26,7 +26,6 @@ require (
 	golang.org/x/exp/typeparams v0.0.0-20231108232855-2478ac86f678 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	webtyp.com/await v0.1.2 // indirect
 	webtyp.com/base64 v0.0.6 // indirect
 	webtyp.com/calendar v0.1.1 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
