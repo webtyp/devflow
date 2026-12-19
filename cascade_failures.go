@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -295,6 +296,8 @@ func (g *Go) printBehindCascadeFailuresForDir(targetDir string) {
 		wpath.Tilde(absTargetDir), strings.Join(deps, ", "), strings.Join(reasons, "; ")))
 }
 
+var depsOnlyTmpRe = regexp.MustCompile(`/tmp/\.gopush-depsonly-[^/:\s]+`)
+
 func compactBehindReason(reason, dir string) string {
 	r := reason
 	if dir != "" {
@@ -305,6 +308,7 @@ func compactBehindReason(reason, dir string) string {
 		r = strings.ReplaceAll(r, home+"/", "~/")
 		r = strings.ReplaceAll(r, home, "~")
 	}
+	r = depsOnlyTmpRe.ReplaceAllString(r, "/tmp/.gopush-depsonly-...")
 	return strings.TrimSpace(r)
 }
 

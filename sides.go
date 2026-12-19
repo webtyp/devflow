@@ -36,6 +36,9 @@ const (
 	sideWasmTag             = "%s: //go:build %s; a wasm tag belongs only on a Web Worker's main.go: browser code goes to frontend/, server code to backend/, and what differs by platform is passed in by the main (BUILD_DESTINATIONS D34)"
 	sideBrowserTag          = "%s: //go:build %s; the browser tag no longer exists and no tool passes it (BUILD_DESTINATIONS D24): drop it, and a test that needs syscall/js moves to a frontend/ folder"
 	browserTag              = "browser"
+	sideWasmSuffix          = "%s: *_wasm.go / *_js.go belongs only in webtyp/js or webtyp/dom; put browser code in the root over webtyp/js"
+	sideComponentsNoSides   = "%s: components has no frontend/ or backend/ folder (only buildassets/)"
+	sideRootImportsAnyFront = "%s: the shared root imports %s (a frontend/ package); use a root package over webtyp/js"
 )
 
 // SidesReport lists what breaks the three places of a repo, one verbatim line per problem, sorted. HasBrowserTag is
@@ -87,6 +90,12 @@ func CheckSides(rootDir string) (SidesReport, error) {
 			report.HasBrowserTag = true
 		}
 		side := sideOf(filepath.ToSlash(filepath.Dir(rel)))
+		if mod := moduleNameOf(rootDir); mod == "webtyp.com/components" && (side == frontendFolder || side == backendFolder) {
+			report.Problems = append(report.Problems, fmt.Sprintf(sideComponentsNoSides, rel))
+		}
+		if buildConstraint(f.Comments, f.Package) == "" && !browserBase && !isWorkerMain(rel) && (strings.HasSuffix(rel, "_wasm.go") || strings.HasSuffix(rel, "_js.go")) {
+			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmSuffix, rel))
+		}
 		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) && !browserBase {
 			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmTag, rel, c))
 		}
@@ -98,6 +107,8 @@ func CheckSides(rootDir string) (SidesReport, error) {
 				report.Problems = append(report.Problems, fmt.Sprintf(sideImportsBuildAssets, rel, p))
 			case side == "" && isLocalSide(rootDir, p):
 				report.Problems = append(report.Problems, fmt.Sprintf(sideRootImportsFrontend, rel, p))
+			case side == "" && hasElement(p, frontendFolder):
+				report.Problems = append(report.Problems, fmt.Sprintf(sideRootImportsAnyFront, rel, p))
 			case side == frontendFolder && hasElement(p, backendFolder):
 				report.Problems = append(report.Problems, fmt.Sprintf(sideFrontendImportsBack, rel, p))
 			}
