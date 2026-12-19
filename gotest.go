@@ -202,6 +202,14 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 
 	// Style result (the step ran in phase 1). The final gate below fails the suite on styleFailed;
 	// testStatus is not set here because EvaluateTestResults reassigns it.
+	if extra := checkBrowserLayoutAndSyscallJS(g.rootDir); extra != "" {
+		styleFailed = true
+		if styleOutput != "" {
+			styleOutput += "\n" + extra
+		} else {
+			styleOutput = extra
+		}
+	}
 	if styleErr != nil {
 		styleFailed = true
 		styleOutput = styleErr.Error()
