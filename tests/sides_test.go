@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"webtyp.com/devflow"
@@ -158,5 +159,21 @@ func TestSides_PageMainImportsFrontendNotBackend(t *testing.T) {
 	want := []string{"web/browser/main.go: frontend code imports example.com/lib/backend; backend code never reaches the browser"}
 	if err != nil || !reflect.DeepEqual(report.Problems, want) {
 		t.Fatalf("err %v\ngot  %q\nwant %q", err, report.Problems, want)
+	}
+}
+
+// config/browser.go is the app's browser composition (like web/browser): it may import any frontend/; other root files may not.
+func TestSides_BrowserConfigMayImportFrontendTheRestOfTheRootMayNot(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":             "package lib\n",
+		"frontend/screen.go": "package frontend\n",
+		"config/browser.go":  "package config\n\nimport _ \"example.com/lib/frontend\"\n",
+		"seed/demo.go":       "package seed\n\nimport _ \"example.com/lib/frontend\"\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], "seed/demo.go:") {
+		t.Fatalf("err %v, problems %q; want only seed/demo.go", err, report.Problems)
 	}
 }
