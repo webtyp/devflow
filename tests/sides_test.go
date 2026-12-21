@@ -167,13 +167,14 @@ func TestSides_BrowserConfigMayImportFrontendTheRestOfTheRootMayNot(t *testing.T
 	dir := writeModule(t, map[string]string{
 		"lib.go":             "package lib\n",
 		"frontend/screen.go": "package frontend\n",
-		"config/browser.go":  "package config\n\nimport _ \"example.com/lib/frontend\"\n",
 		"seed/demo.go":       "package seed\n\nimport _ \"example.com/lib/frontend\"\n",
+		"config/browser.go":  "package config\n\nimport _ \"example.com/lib/frontend\"\n",
+		"seed/other.go":      "package seed\n\nimport _ \"example.com/lib/frontend\"\n",
 	})
 
 	report, err := devflow.CheckSides(dir)
 
-	if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], "seed/demo.go:") {
-		t.Fatalf("err %v, problems %q; want only seed/demo.go", err, report.Problems)
+	if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], "seed/other.go:") {
+		t.Fatalf("err %v, problems %q; want only seed/other.go", err, report.Problems)
 	}
 }

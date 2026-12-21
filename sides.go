@@ -20,6 +20,7 @@ import (
 const (
 	frontendFolder    = "frontend"
 	browserConfigFile = "config/browser.go"
+	browserDemoFile   = "seed/demo.go" // a module's demo plays the app (view.Demo): it assembles the page too
 	backendFolder     = "backend"
 	buildAssetsFolder = "buildassets"
 	buildAssetsMarker = "webtyp.com/buildassets" // a whole build-time library imports it once (css, widget/style)
@@ -95,7 +96,7 @@ func CheckSides(rootDir string) (SidesReport, error) {
 			report.HasBrowserTag = true
 		}
 		side := sideOf(filepath.ToSlash(filepath.Dir(rel)))
-		if rel == browserConfigFile {
+		if rel == browserConfigFile || rel == browserDemoFile {
 			side = frontendFolder // the app's browser composition, like web/browser (GOPUSH_GATES D9)
 		}
 		if mod := moduleNameOf(rootDir); mod == "webtyp.com/components" && (side == frontendFolder || side == backendFolder) {
