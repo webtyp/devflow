@@ -193,6 +193,10 @@ func sideOf(relDir string) string {
 		relDir == "web/edge" || strings.HasPrefix(relDir, "web/edge/") {
 		return backendFolder
 	}
+	// the page's main is browser composition: it imports frontend/ (appkit/frontend, devtools/frontend) and never a backend
+	if relDir == "web/browser" || strings.HasPrefix(relDir, "web/browser/") {
+		return frontendFolder
+	}
 	if hasElement(relDir, backendFolder) {
 		return backendFolder
 	}

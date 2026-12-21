@@ -40,6 +40,7 @@ func TestSides_ThreePlacesReportNothing(t *testing.T) {
 		// the one place a wasm tag belongs: a Web Worker's main picks its compiler (sitec.WorkerRuntime)
 		"webworker/main.go":            "//go:build wasm && tinygo\n\npackage main\n",
 		"web/webworkers/model/main.go": "//go:build wasm && !tinygo\n\npackage main\n",
+		"web/browser/main.go":          "package main\n\nimport _ \"example.com/lib/frontend\"\n", // the page's main picks browser code
 		"web/server/main.go":           "package main\n\nimport _ \"example.com/lib/backend\"\n",
 		"web/edge/main.go":             "package main\n\nimport _ \"example.com/lib/backend\"\n",
 		"migrate/main.go":              "package main\n\nimport _ \"example.com/lib/backend\"\n",
@@ -140,5 +141,22 @@ func TestSides_PlatformBridgeKeepsItsWasmTests(t *testing.T) {
 
 	if err != nil || len(report.Problems) != 0 || len(report.TestTagNotices) != 0 {
 		t.Fatalf("err %v, problems %q, notices %q; want none", err, report.Problems, report.TestTagNotices)
+	}
+}
+
+// The page's main may import frontend/ but never backend/: the folder under web/ says which binary it builds.
+func TestSides_PageMainImportsFrontendNotBackend(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":              "package lib\n",
+		"frontend/screen.go":  "package frontend\n",
+		"backend/store.go":    "package backend\n",
+		"web/browser/main.go": "package main\n\nimport (\n\t_ \"example.com/lib/backend\"\n\t_ \"example.com/lib/frontend\"\n)\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	want := []string{"web/browser/main.go: frontend code imports example.com/lib/backend; backend code never reaches the browser"}
+	if err != nil || !reflect.DeepEqual(report.Problems, want) {
+		t.Fatalf("err %v\ngot  %q\nwant %q", err, report.Problems, want)
 	}
 }
