@@ -503,6 +503,16 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
+	// Page tests (GOPUSH_GATES D1): tests/browser/ is a module of its own that opens Chrome through apptest.
+	if hasBrowserSiteTests(g.rootDir) {
+		out, failed := g.runBrowserSiteTests(timeoutSec)
+		addMsg(!failed, siteTestsPassLabel)
+		if failed {
+			testStatus = "Failed"
+			g.consoleOutput(out)
+		}
+	}
+
 	// E2E user stories (//go:build stories): run by default whenever the repo defines them (D1).
 	if !skipStories && hasStoriesTests(g.rootDir) {
 		out, failed := g.runStoriesTests(timeoutSec)
@@ -536,6 +546,10 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 			msgs = append(msgs, fmt.Sprintf("%s ⚠️ %d", sidesLabel, len(sides.Problems)))
 		}
 		g.consoleOutput(strings.Join(sides.Problems, "\n"))
+	}
+	if sides, err := CheckSides(g.rootDir); err == nil && len(sides.TestTagNotices) > 0 {
+		msgs = append(msgs, fmt.Sprintf("%s ⚠️ %d", sidesLabel, len(sides.TestTagNotices)))
+		g.consoleOutput(strings.Join(sides.TestTagNotices, "\n"))
 	}
 
 	// Report consolidated coverage

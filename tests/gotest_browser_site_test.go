@@ -1,0 +1,54 @@
+package devflow_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"webtyp.com/devflow"
+	gitmod "webtyp.com/git"
+)
+
+// A library with tests/browser/go.mod gets one more pass, run inside that module: its own go.mod carries apptest.
+func TestGotestBrowserSite_RunsTheModuleOfTestsBrowser(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"go.mod":                     "module example.com/lib\n\ngo 1.24\n",
+		"lib.go":                     "package lib\n",
+		"tests/browser/go.mod":       "module example.com/lib/tests/browser\n\ngo 1.24\n",
+		"tests/browser/page_test.go": "package browser_test\n",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git, _ := gitmod.NewGit()
+	g, err := devflow.NewGo(git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRootDir(dir)
+
+	var inBrowserModule bool
+	orig := devflow.GoTestCmdFn
+	t.Cleanup(func() { devflow.GoTestCmdFn = orig })
+	devflow.GoTestCmdFn = func(ctx context.Context, runDir string, name string, args ...string) *exec.Cmd {
+		if strings.HasSuffix(filepath.ToSlash(runDir), "tests/browser") && strings.Contains(strings.Join(args, " "), "./...") {
+			inBrowserModule = true
+		}
+		return exec.Command("true")
+	}
+
+	out, err := g.Test(devflow.TestOptions{NoCache: true})
+
+	if err != nil || !inBrowserModule || !strings.Contains(out, "browser tests ✅") {
+		t.Fatalf("err %v, ran in tests/browser %v, out %q; want the pass to run and report «browser tests ✅»", err, inBrowserModule, out)
+	}
+}

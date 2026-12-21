@@ -28,9 +28,9 @@ func writeModule(t *testing.T, files map[string]string) string {
 
 func TestSides_ThreePlacesReportNothing(t *testing.T) {
 	dir := writeModule(t, map[string]string{
-		"lib.go":                  "package lib\n\nfunc Name() string { return \"a\" }\n",
-		"frontend/screen.go":      "package frontend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
-		"backend/store.go":        "package backend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
+		"lib.go":                    "package lib\n\nfunc Name() string { return \"a\" }\n",
+		"frontend/screen.go":        "package frontend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
+		"backend/store.go":          "package backend\n\nimport \"example.com/lib\"\n\nvar _ = lib.Name\n",
 		"glyph/buildassets/svg.go":  "package buildassets\n\nfunc Def() {}\n",
 		"widget/buildassets/css.go": "package buildassets\n\nimport _ \"example.com/lib/glyph/buildassets\"\n",
 		// a whole build-time library: it imports the marker, so it may import build-time code
@@ -55,13 +55,13 @@ func TestSides_ThreePlacesReportNothing(t *testing.T) {
 
 func TestSides_ReportsEachBrokenRule(t *testing.T) {
 	dir := writeModule(t, map[string]string{
-		"lib.go":                 "package lib\n\nimport _ \"example.com/lib/backend\"\n",
-		"lib_wasm.go":            "//go:build wasm\n\npackage lib\n",
-		"css.go":                 "//go:build !wasm\n\npackage lib\n",
-		"frontend/screen.go":     "package frontend\n\nimport _ \"webtyp.com/appkit/backend\"\n",
-		"backend/disk.go":        "//go:build !wasm\n\npackage backend\n",
+		"lib.go":                   "package lib\n\nimport _ \"example.com/lib/backend\"\n",
+		"lib_wasm.go":              "//go:build wasm\n\npackage lib\n",
+		"css.go":                   "//go:build !wasm\n\npackage lib\n",
+		"frontend/screen.go":       "package frontend\n\nimport _ \"webtyp.com/appkit/backend\"\n",
+		"backend/disk.go":          "//go:build !wasm\n\npackage backend\n",
 		"glyph/buildassets/svg.go": "package buildassets\n",
-		"frontend/icon.go":       "package frontend\n\nimport _ \"example.com/lib/glyph/buildassets\"\n",
+		"frontend/icon.go":         "package frontend\n\nimport _ \"example.com/lib/glyph/buildassets\"\n",
 	})
 
 	report, err := devflow.CheckSides(dir)
@@ -97,5 +97,48 @@ func TestSides_BrowserTagFails(t *testing.T) {
 	}
 	if err != nil || !report.HasBrowserTag || !reflect.DeepEqual(report.Problems, want) {
 		t.Fatalf("err %v, browser tag %v\ngot  %q\nwant %q", err, report.HasBrowserTag, report.Problems, want)
+	}
+}
+
+// A wasm tag in a test is a notice (`sides ⚠️ N`), never a failure: the next change to that repo moves the test to tests/browser/.
+func TestSides_WasmTagInATestIsANotice(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":           "package lib\n",
+		"view_test.go":     "//go:build wasm\n\npackage lib\n",
+		"plain_test.go":    "package lib\n",
+		"tests/ui_test.go": "//go:build !wasm\n\npackage tests\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	const why = " in a test; a test that needs a page moves to tests/browser/ and runs with apptest.RunStaticSite (GOPUSH_GATES D1)"
+	want := []string{
+		"tests/ui_test.go: //go:build !wasm" + why,
+		"view_test.go: //go:build wasm" + why,
+	}
+	if err != nil || len(report.Problems) != 0 || !reflect.DeepEqual(report.TestTagNotices, want) {
+		t.Fatalf("err %v, problems %q\ngot  %q\nwant %q", err, report.Problems, report.TestTagNotices, want)
+	}
+}
+
+// The platform bridges (js, dom, time) keep their wasm-tagged tests: they are where the host's implementation is picked.
+func TestSides_PlatformBridgeKeepsItsWasmTests(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":        "module webtyp.com/time\n\ngo 1.26\n",
+		"clock.go":      "package time\n",
+		"clock_js.go":   "//go:build wasm\n\npackage time\n",
+		"clock_test.go": "//go:build wasm\n\npackage time\n",
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report, err := devflow.CheckSides(dir)
+
+	if err != nil || len(report.Problems) != 0 || len(report.TestTagNotices) != 0 {
+		t.Fatalf("err %v, problems %q, notices %q; want none", err, report.Problems, report.TestTagNotices)
 	}
 }

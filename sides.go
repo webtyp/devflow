@@ -37,6 +37,7 @@ const (
 	sideBrowserTag          = "%s: //go:build %s; the browser tag no longer exists and no tool passes it (BUILD_DESTINATIONS D24): drop it, and a test that needs syscall/js moves to a frontend/ folder"
 	browserTag              = "browser"
 	sideWasmSuffix          = "%s: *_wasm.go / *_js.go belongs only in webtyp/js or webtyp/dom; put browser code in the root over webtyp/js"
+	sideTestWasmTag         = "%s: //go:build %s in a test; a test that needs a page moves to tests/browser/ and runs with apptest.RunStaticSite (GOPUSH_GATES D1)"
 	sideComponentsNoSides   = "%s: components has no frontend/ or backend/ folder (only buildassets/)"
 	sideRootImportsAnyFront = "%s: the shared root imports %s (a frontend/ package); use a root package over webtyp/js"
 )
@@ -46,6 +47,9 @@ const (
 type SidesReport struct {
 	Problems      []string
 	HasBrowserTag bool
+	// TestTagNotices are the test files that still carry a wasm tag (GOPUSH_GATES D1): never a failure, a count
+	// (`sides ⚠️ N`) that the next change to that repo clears by moving them to tests/browser/.
+	TestTagNotices []string
 }
 
 // CheckSides reads every non-test Go file of the module at rootDir (nested modules, tests/, testdata/ and folders
@@ -116,14 +120,15 @@ func CheckSides(rootDir string) (SidesReport, error) {
 		return nil
 	})
 	if err == nil {
-		err = reportBrowserTaggedTests(rootDir, fset, &report)
+		err = reportBrowserTaggedTests(rootDir, fset, &report, browserBase)
 	}
 	sort.Strings(report.Problems)
+	sort.Strings(report.TestTagNotices)
 	return report, err
 }
 
 // reportBrowserTaggedTests adds the test files tagged browser (the walk above skips tests): tests/ and every _test.go.
-func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *SidesReport) error {
+func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *SidesReport, browserBase bool) error {
 	return filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -146,6 +151,13 @@ func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *Sides
 			rel, _ := filepath.Rel(rootDir, path)
 			report.Problems = append(report.Problems, fmt.Sprintf(sideBrowserTag, filepath.ToSlash(rel), c))
 			report.HasBrowserTag = true
+		}
+		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !browserBase {
+			rel, _ := filepath.Rel(rootDir, path)
+			rel = filepath.ToSlash(rel)
+			if !isWorkerMain(rel) {
+				report.TestTagNotices = append(report.TestTagNotices, fmt.Sprintf(sideTestWasmTag, rel, c))
+			}
 		}
 		return nil
 	})
@@ -246,8 +258,11 @@ func isWorkerMain(rel string) bool {
 	return filepath.Base(dir) == workerFolder || filepath.Base(filepath.Dir(dir)) == workersFolder
 }
 
+// isBrowserBaseModule: the platform bridges (GOPUSH_GATES D2/D3): the only libraries whose files may carry a wasm tag,
+// because they are the ones that pick the host's implementation (the DOM, the JS bridge, the clock) and the whole
+// ecosystem imports them under one name.
 func isBrowserBaseModule(mod string) bool {
-	return mod == "webtyp.com/dom" || mod == "webtyp.com/js"
+	return mod == "webtyp.com/dom" || mod == "webtyp.com/js" || mod == "webtyp.com/time"
 }
 
 func namesWasm(expr string) bool { return namesTag(expr, "wasm") }
