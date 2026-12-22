@@ -178,3 +178,21 @@ func TestSides_BrowserConfigMayImportFrontendTheRestOfTheRootMayNot(t *testing.T
 		t.Fatalf("err %v, problems %q; want only seed/other.go", err, report.Problems)
 	}
 }
+
+// A test that calls the js bridge outside frontend/ and tests/browser/ runs against the native stubs (every value
+// undefined) and would pass green without a page: it is refused (GOPUSH_GATES D1). Types and constants are fine.
+func TestSides_UntaggedTestUsingTheJSBridgeNeedsAPage(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"lib.go":                     "package lib\n",
+		"lib_test.go":                "package lib\n\nimport (\n\t\"testing\"\n\n\t\"webtyp.com/js\"\n)\n\nfunc TestX(t *testing.T) { _ = js.Global() }\n",
+		"constants_test.go":          "package lib\n\nimport (\n\t\"testing\"\n\n\t\"webtyp.com/js\"\n)\n\nfunc TestY(t *testing.T) { _ = js.RuntimeTinyGo }\n",
+		"frontend/screen_test.go":    "package frontend\n\nimport (\n\t\"testing\"\n\n\t\"webtyp.com/js\"\n)\n\nfunc TestZ(t *testing.T) { _ = js.Global() }\n",
+		"tests/browser/page_test.go": "package browser\n\nimport (\n\t\"testing\"\n\n\t\"webtyp.com/js\"\n)\n\nfunc TestW(t *testing.T) { _ = js.Global() }\n",
+	})
+
+	report, err := devflow.CheckSides(dir)
+
+	if err != nil || len(report.Problems) != 1 || !strings.HasPrefix(report.Problems[0], "lib_test.go:") {
+		t.Fatalf("err %v, problems %q; want only lib_test.go", err, report.Problems)
+	}
+}

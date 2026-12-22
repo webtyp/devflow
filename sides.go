@@ -40,6 +40,7 @@ const (
 	browserTag              = "browser"
 	sideWasmSuffix          = "%s: *_wasm.go / *_js.go belongs only in webtyp/js or webtyp/dom; put browser code in the root over webtyp/js"
 	sideTestWasmTag         = "%s: //go:build %s in a test; a test that needs a page moves to tests/browser/ and runs with apptest.RunStaticSite (GOPUSH_GATES D1)"
+	sideUntaggedPageTest    = "%s: a test uses the js bridge (Global, ValueOf, Value…) outside frontend/ and tests/browser/; natively it runs against stubs and passes without a page. Move it to tests/browser/ (apptest.RunStaticSite) (GOPUSH_GATES D1)"
 	sideComponentsNoSides   = "%s: components has no frontend/ or backend/ folder (only buildassets/)"
 	sideRootImportsAnyFront = "%s: the shared root imports %s (a frontend/ package); use a root package over webtyp/js"
 )
@@ -148,9 +149,12 @@ func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *Sides
 		if !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		f, err := parser.ParseFile(fset, path, nil, parser.PackageClauseOnly|parser.ParseComments)
+		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
 			return nil
+		}
+		if rel, _ := filepath.Rel(rootDir, path); untaggedPageTest(filepath.ToSlash(rel), f, browserBase) {
+			report.Problems = append(report.Problems, fmt.Sprintf(sideUntaggedPageTest, filepath.ToSlash(rel)))
 		}
 		if c := buildConstraint(f.Comments, f.Package); namesTag(c, browserTag) {
 			rel, _ := filepath.Rel(rootDir, path)
@@ -167,6 +171,45 @@ func reportBrowserTaggedTests(rootDir string, fset *token.FileSet, report *Sides
 		return nil
 	})
 }
+
+// untaggedPageTest: a test that imports the js bridge but is neither tagged nor in a place that runs in a page
+// (frontend/, web/browser/, tests/browser/) — it would run natively against the stubs of webtyp/js (every value
+// undefined) and pass green without ever touching a page (GOPUSH_GATES D1). A bridge module (js, dom, time) tests its own stubs.
+func untaggedPageTest(rel string, f *ast.File, browserBase bool) bool {
+	if browserBase || buildConstraint(f.Comments, f.Package) != "" || strings.HasSuffix(rel, "_wasm_test.go") || strings.HasSuffix(rel, "_js_test.go") {
+		return false
+	}
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if hasElement(dir, frontendFolder) || dir == "web/browser" || strings.HasPrefix(dir, "web/browser/") || dir == "tests/browser" || strings.HasPrefix(dir, "tests/browser/") {
+		return false
+	}
+	name := ""
+	for _, imp := range f.Imports {
+		if p := strings.Trim(imp.Path.Value, `"`); p == "webtyp.com/js" || p == "syscall/js" {
+			name = "js"
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+		}
+	}
+	if name == "" {
+		return false
+	}
+	stubbed := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == name && jsStubbed[sel.Sel.Name] {
+				stubbed = true
+			}
+		}
+		return !stubbed
+	})
+	return stubbed
+}
+
+// jsStubbed: what webtyp/js answers with an empty value outside a browser (js/value_nowasm.go). Constants and
+// plain types (js.Runtime, js.Message) work natively and are fine in any test.
+var jsStubbed = map[string]bool{"Global": true, "Null": true, "Undefined": true, "ValueOf": true, "FuncOf": true, "Value": true, "Func": true, "CopyBytesToGo": true, "CopyBytesToJS": true}
 
 // markedBuildAssetsDirs: the directories whose package imports webtyp.com/buildassets in a non-test file — a whole
 // build-time library, which may import other build-time code.
