@@ -12,7 +12,7 @@ require (
 	webtyp.com/device v0.1.6
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.12
-	webtyp.com/keyring v0.2.13
+	webtyp.com/keyring v0.2.14
 	webtyp.com/lang v0.1.25
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.58
