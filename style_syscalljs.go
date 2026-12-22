@@ -32,12 +32,13 @@ func runSyscallJS(pass *analysis.Pass) (any, error) {
 }
 
 // checkBrowserLayoutAndSyscallJS checks for:
-// 1. A frontend/ directory without backend/ (browser-only drivers must live in the root).
+// 1. A frontend/ directory without backend/ (browser-only drivers must live in the root) — unless the root ships a Web
+// Worker (webworker/main.go): its root is the heavy half that must not enter the page, so frontend/ is the page's client of it.
 // 2. Direct imports of "syscall/js" outside webtyp.com/js (including wasm-only files).
 func checkBrowserLayoutAndSyscallJS(rootDir string) string {
 	var issues []string
 
-	if hasDir(filepath.Join(rootDir, "frontend")) && !hasDir(filepath.Join(rootDir, "backend")) && !hasDir(filepath.Join(rootDir, "web")) {
+	if hasDir(filepath.Join(rootDir, "frontend")) && !hasDir(filepath.Join(rootDir, "backend")) && !hasDir(filepath.Join(rootDir, "web")) && !shipsWebWorker(rootDir) {
 		issues = append(issues, "frontend/ directory without backend/ is forbidden in browser-only packages; move code to the root")
 	}
 

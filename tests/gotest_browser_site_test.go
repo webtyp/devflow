@@ -87,3 +87,44 @@ func TestGotestBrowserSite_AWebWorkerWithoutPageTestsFails(t *testing.T) {
 		t.Fatalf("out %q; want «browser tests ❌» for a Web Worker without tests/browser/", out)
 	}
 }
+
+// frontend/ without backend/ is refused in a browser-only package, but a library that ships a Web Worker keeps it:
+// its root is the heavy half and frontend/ is the page's client of the Worker (pdf, GOPUSH_GATES D4).
+func TestGotestStyle_FrontendWithoutBackendIsAllowedForAWebWorkerLibrary(t *testing.T) {
+	run := func(files map[string]string) string {
+		dir := t.TempDir()
+		for name, src := range files {
+			p := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git, _ := gitmod.NewGit()
+		g, err := devflow.NewGo(git)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.SetRootDir(dir)
+		orig := devflow.GoTestCmdFn
+		t.Cleanup(func() { devflow.GoTestCmdFn = orig })
+		devflow.GoTestCmdFn = func(ctx context.Context, runDir string, name string, args ...string) *exec.Cmd {
+			return exec.Command("true")
+		}
+		out, _ := g.Test(devflow.TestOptions{NoCache: true})
+		return out
+	}
+	base := map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", "lib.go": "package lib\n", "frontend/client.go": "package frontend\n"}
+	if out := run(base); !strings.Contains(out, "style ❌") {
+		t.Fatalf("out %q; want the style refusal without a Worker", out)
+	}
+	withWorker := map[string]string{"webworker/main.go": "package main\n\nfunc main() {}\n"}
+	for k, v := range base {
+		withWorker[k] = v
+	}
+	if out := run(withWorker); strings.Contains(out, "style ❌") {
+		t.Fatalf("out %q; a library with webworker/main.go keeps frontend/", out)
+	}
+}
