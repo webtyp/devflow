@@ -15,6 +15,16 @@ const (
 	siteTestsMinTime   = 180
 )
 
+// webWorkerWithoutPageTests is the failure of a library that has webworker/main.go and no tests/browser/.
+const webWorkerWithoutPageTests = "webworker/main.go ships a Web Worker but tests/browser/ does not exist: prove the Worker in a real page " +
+	"with apptest.RunStaticSite (GOPUSH_GATES D7); the engine conformance suite of pdf/tests/browser is the model"
+
+// shipsWebWorker reports whether the library carries a Web Worker main at webworker/main.go.
+func shipsWebWorker(rootDir string) bool {
+	_, err := os.Stat(filepath.Join(rootDir, "webworker", "main.go"))
+	return err == nil
+}
+
 // hasBrowserSiteTests reports whether rootDir has the tests/browser/ module that tests a page in Chrome.
 func hasBrowserSiteTests(rootDir string) bool {
 	_, err := os.Stat(filepath.Join(rootDir, filepath.FromSlash(siteTestsFolder), "go.mod"))

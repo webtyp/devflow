@@ -52,3 +52,38 @@ func TestGotestBrowserSite_RunsTheModuleOfTestsBrowser(t *testing.T) {
 		t.Fatalf("err %v, ran in tests/browser %v, out %q; want the pass to run and report «browser tests ✅»", err, inBrowserModule, out)
 	}
 }
+
+// A library that ships webworker/main.go and has no tests/browser/ does not pass the gate: a Worker is proved in a page.
+func TestGotestBrowserSite_AWebWorkerWithoutPageTestsFails(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"go.mod":            "module example.com/lib\n\ngo 1.24\n",
+		"lib.go":            "package lib\n",
+		"webworker/main.go": "package main\n\nfunc main() {}\n",
+	} {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git, _ := gitmod.NewGit()
+	g, err := devflow.NewGo(git)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.SetRootDir(dir)
+	orig := devflow.GoTestCmdFn
+	t.Cleanup(func() { devflow.GoTestCmdFn = orig })
+	devflow.GoTestCmdFn = func(ctx context.Context, runDir string, name string, args ...string) *exec.Cmd {
+		return exec.Command("true")
+	}
+
+	out, _ := g.Test(devflow.TestOptions{NoCache: true})
+
+	if !strings.Contains(out, "browser tests ❌") {
+		t.Fatalf("out %q; want «browser tests ❌» for a Web Worker without tests/browser/", out)
+	}
+}

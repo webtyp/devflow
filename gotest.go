@@ -503,6 +503,13 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 		}
 	}
 
+	// A library that ships a Web Worker proves it in a real page (GOPUSH_GATES D7): no tests/browser/, no green.
+	if shipsWebWorker(g.rootDir) && !hasBrowserSiteTests(g.rootDir) {
+		addMsg(false, siteTestsPassLabel)
+		testStatus = "Failed"
+		g.consoleOutput(webWorkerWithoutPageTests)
+	}
+
 	// Page tests (GOPUSH_GATES D1): tests/browser/ is a module of its own that opens Chrome through apptest.
 	if hasBrowserSiteTests(g.rootDir) {
 		out, failed := g.runBrowserSiteTests(timeoutSec)
