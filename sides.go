@@ -41,6 +41,7 @@ const (
 	sideWasmSuffix          = "%s: *_wasm.go / *_js.go belongs only in webtyp/js or webtyp/dom; put browser code in the root over webtyp/js"
 	sideTestWasmTag         = "%s: //go:build %s in a test; a test that needs a page moves to tests/browser/ and runs with apptest.RunStaticSite (GOPUSH_GATES D1)"
 	sideUntaggedPageTest    = "%s: a test uses the js bridge (Global, ValueOf, Value…) outside frontend/ and tests/browser/; natively it runs against stubs and passes without a page. Move it to tests/browser/ (apptest.RunStaticSite) (GOPUSH_GATES D1)"
+	sideFrontendAlone       = "frontend/: a browser-only package keeps frontend/ without backend/; it merges into the root with the next change to this repo (GOPUSH_GATES D4)"
 	sideComponentsNoSides   = "%s: components has no frontend/ or backend/ folder (only buildassets/)"
 	sideRootImportsAnyFront = "%s: the shared root imports %s (a frontend/ package); use a root package over webtyp/js"
 )
@@ -127,6 +128,9 @@ func CheckSides(rootDir string) (SidesReport, error) {
 	})
 	if err == nil {
 		err = reportBrowserTaggedTests(rootDir, fset, &report, browserBase)
+	}
+	if hasDir(filepath.Join(rootDir, "frontend")) && !hasDir(filepath.Join(rootDir, "backend")) && !hasDir(filepath.Join(rootDir, "web")) && !shipsWebWorker(rootDir) {
+		report.TestTagNotices = append(report.TestTagNotices, sideFrontendAlone)
 	}
 	sort.Strings(report.Problems)
 	sort.Strings(report.TestTagNotices)

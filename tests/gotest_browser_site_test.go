@@ -88,9 +88,9 @@ func TestGotestBrowserSite_AWebWorkerWithoutPageTestsFails(t *testing.T) {
 	}
 }
 
-// frontend/ without backend/ is refused in a browser-only package, but a library that ships a Web Worker keeps it:
+// frontend/ without backend/ in a browser-only package is a «sides ⚠️» notice (it merges into the root with the next change), but a library that ships a Web Worker keeps it:
 // its root is the heavy half and frontend/ is the page's client of the Worker (pdf, GOPUSH_GATES D4).
-func TestGotestStyle_FrontendWithoutBackendIsAllowedForAWebWorkerLibrary(t *testing.T) {
+func TestGotestSides_FrontendWithoutBackendIsANoticeUnlessAWebWorkerLibrary(t *testing.T) {
 	run := func(files map[string]string) string {
 		dir := t.TempDir()
 		for name, src := range files {
@@ -117,14 +117,14 @@ func TestGotestStyle_FrontendWithoutBackendIsAllowedForAWebWorkerLibrary(t *test
 		return out
 	}
 	base := map[string]string{"go.mod": "module example.com/lib\n\ngo 1.24\n", "lib.go": "package lib\n", "frontend/client.go": "package frontend\n"}
-	if out := run(base); !strings.Contains(out, "style ❌") {
-		t.Fatalf("out %q; want the style refusal without a Worker", out)
+	if out := run(base); !strings.Contains(out, "sides ⚠️") {
+		t.Fatalf("out %q; want a sides notice without a Worker", out)
 	}
 	withWorker := map[string]string{"webworker/main.go": "package main\n\nfunc main() {}\n"}
 	for k, v := range base {
 		withWorker[k] = v
 	}
-	if out := run(withWorker); strings.Contains(out, "style ❌") {
+	if out := run(withWorker); strings.Contains(out, "sides ⚠️") {
 		t.Fatalf("out %q; a library with webworker/main.go keeps frontend/", out)
 	}
 }
