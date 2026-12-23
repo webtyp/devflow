@@ -318,7 +318,8 @@ func isWorkerMain(rel string) bool {
 // because they are the ones that pick the host's implementation (the DOM, the JS bridge, the clock) and the whole
 // ecosystem imports them under one name.
 func isBrowserBaseModule(mod string) bool {
-	return mod == "webtyp.com/dom" || mod == "webtyp.com/js" || mod == "webtyp.com/time"
+	return mod == "webtyp.com/dom" || mod == "webtyp.com/js" || mod == "webtyp.com/time" ||
+		mod == "webtyp.com/crypto" || mod == "webtyp.com/fetch" || mod == "webtyp.com/lang"
 }
 
 func namesWasm(expr string) bool { return namesTag(expr, "wasm") }

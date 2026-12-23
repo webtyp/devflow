@@ -81,3 +81,39 @@ func AcquireGoTestSlot(ctx context.Context, maxSlots int) (release func(), waite
 		}
 	}
 }
+
+// acquireGoTestHost waits until no other gotest holds a slot and takes them all, so the caller has the whole host:
+// the stories pass, because apptest already runs the stories in parallel up to the host's capacity, and sharing it
+// with other gotest processes made them time out. Slots are taken in order, so two callers never deadlock; the
+// caller must hold none.
+func acquireGoTestHost(ctx context.Context) (release func(), err error) {
+	if os.Getenv("WEBTYP_GOTEST_NO_QUEUE") == "1" {
+		return func() {}, nil
+	}
+	dir := gotestQueueDir()
+	var held []*os.File
+	release = func() {
+		for _, f := range held {
+			gotestFlockUnlock(f)
+			_ = f.Close()
+		}
+	}
+	for i := 0; i < gotestMaxSlots; i++ {
+		f, openErr := os.OpenFile(filepath.Join(dir, fmt.Sprintf("slot-%d.lock", i)), os.O_CREATE|os.O_RDWR, 0o600)
+		if openErr != nil {
+			release()
+			return func() {}, openErr
+		}
+		for !gotestFlockTryExclusive(f) {
+			select {
+			case <-ctx.Done():
+				_ = f.Close()
+				release()
+				return func() {}, ctx.Err()
+			case <-time.After(gotestQueuePoll):
+			}
+		}
+		held = append(held, f)
+	}
+	return release, nil
+}

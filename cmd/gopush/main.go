@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"webtyp.com/devflow"
+	"webtyp.com/devflow/deployment"
 	keyring "webtyp.com/keyring/auto"
 )
 
@@ -96,6 +97,7 @@ Flags:
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(keepReplaces)
 	goHandler.SetWorkspaceWave(workspaceWave)
+	goHandler.SetServerRelease(deployment.ReleaseToServer)
 
 	if cascadeOnly {
 		summary, err := goHandler.CascadeHead("")

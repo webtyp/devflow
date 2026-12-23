@@ -16,6 +16,9 @@ import (
 	"webtyp.com/modfind"
 )
 
+// errServerRelease prefixes the error of a release to the server that failed after the tag was pushed.
+const errServerRelease = "release to the server failed for"
+
 // Go handler for Go operations
 type Go struct {
 	rootDir               string
@@ -33,6 +36,7 @@ type Go struct {
 	isChainDependency     bool
 	keepReplaces          bool // publish with a local replace of an unpublished module (gopush --keep-replaces)
 	workspaceWave         bool // opt-in: publish all unpublished repos in workspace (gopush --workspace)
+	serverRelease         func(rootDir string) (string, error) // D37: after the tag is pushed (cmd/gopush: deployment.ReleaseToServer)
 	verifiedMu            sync.Mutex
 	verifiedVersions      map[string]bool
 }
@@ -129,6 +133,11 @@ func NewGo(gitHandler gitmod.GitClient) (*Go, error) {
 
 // SetRetryConfig sets the retry configuration for network operations
 // SetWorkspaceWave enables publishing all unpublished repos across the workspace in one wave.
+// SetServerRelease sets what Push runs in the published project once its tag is pushed — never in a cascade
+// dependent or a replace-chain dependency: it releases that tag to the app's server and returns one summary line.
+// Example (cmd/gopush): goHandler.SetServerRelease(deployment.ReleaseToServer)
+func (g *Go) SetServerRelease(fn func(rootDir string) (string, error)) { g.serverRelease = fn }
+
 func (g *Go) SetWorkspaceWave(enabled bool) {
 	g.workspaceWave = enabled
 }
@@ -579,6 +588,17 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			return gitmod.PushResult{}, err
 		} else if len(subTags) > 0 {
 			summary = append(summary, "✅ Submodule tags: "+strings.Join(subTags, ", "))
+		}
+	}
+
+	// 5.7 Release the pushed tag to the app's own server (D37)
+	if createdTag != "" && g.serverRelease != nil && !g.isCascadeDependent && !g.isChainDependency {
+		line, err := g.serverRelease(g.rootDir)
+		if err != nil {
+			return gitmod.PushResult{Summary: strings.Join(summary, ", "), Tag: createdTag}, fmt.Errorf("%s %s: %w", errServerRelease, createdTag, err)
+		}
+		if line != "" {
+			summary = append(summary, line)
 		}
 	}
 

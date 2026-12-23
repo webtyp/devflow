@@ -64,7 +64,9 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	}
 
 	// Coordinate concurrent gotest processes based on current host RAM & CPUs (D4).
-	releaseSlot, _, _ := AcquireGoTestSlot(context.Background(), 0)
+	acquired, _, _ := AcquireGoTestSlot(context.Background(), 0)
+	var releaseOnce sync.Once
+	releaseSlot := func() { releaseOnce.Do(acquired) }
 	defer releaseSlot()
 
 	if opts.RunPentest {
@@ -77,11 +79,12 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	}
 
 	// Full test suite (run all phases)
-	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories, opts.SkipBadges)
+	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories, opts.SkipBadges, releaseSlot)
 }
 
 // runFullTestSuite executes the complete test suite (vet, race, cover, wasm, stories, badges)
-func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool, skipBadges bool) (string, error) {
+// releaseSlot gives back this process's host slot (idempotent): the stories pass waits for the whole host instead.
+func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool, skipBadges bool, releaseSlot func()) (string, error) {
 	// Check cache - if code hasn't changed since last successful test, return cached result
 	if !noCache {
 		cache := gitmod.NewTestCache(g.rootDir)
@@ -521,8 +524,12 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	}
 
 	// E2E user stories (//go:build stories): run by default whenever the repo defines them (D1).
+	// They run last and alone on the host: every other gate of this run is done, and no other gotest runs meanwhile.
 	if !skipStories && hasStoriesTests(g.rootDir) {
+		releaseSlot()
+		releaseHost, _ := acquireGoTestHost(context.Background())
 		out, failed := g.runStoriesTests(timeoutSec)
+		releaseHost()
 		addMsg(!failed, storiesPassLabel)
 		if failed {
 			testStatus = "Failed"

@@ -1,0 +1,115 @@
+package devflow_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"webtyp.com/deploy"
+	"webtyp.com/devflow/deployment"
+	"webtyp.com/goflare"
+	"webtyp.com/gorelease"
+	"webtyp.com/lang"
+	"webtyp.com/selfupdate"
+)
+
+// fakeTarget and fakeCI stand at the edge of deploy.Deployment: the real Deployment.Release runs over them.
+type fakeTarget struct {
+	id      deploy.TargetID
+	missing []deploy.Missing
+}
+
+func (f fakeTarget) ID() deploy.TargetID                                    { return f.id }
+func (f fakeTarget) Job(deploy.Plan) deploy.Job                             { return deploy.Job{} }
+func (f fakeTarget) Check(deploy.Plan, deploy.Destination) ([]deploy.Missing, error) {
+	return f.missing, nil
+}
+func (f fakeTarget) Provision(deploy.Plan, deploy.Destination) error { return nil }
+func (f fakeTarget) Rotate(deploy.Plan, deploy.Destination) error    { return nil }
+func (f fakeTarget) Runtime(deploy.Plan) deploy.Destination          { return nil }
+
+type fakeCI struct {
+	id       deploy.CIID
+	released *int
+}
+
+func (f fakeCI) ID() deploy.CIID                                         { return f.id }
+func (f fakeCI) Check(deploy.Plan, deploy.Job) ([]deploy.Missing, error) { return nil, nil }
+func (f fakeCI) Provision(deploy.Plan, deploy.Job) error                 { return nil }
+func (f fakeCI) Secrets(deploy.Plan) deploy.Destination                  { return nil }
+func (f fakeCI) Release(deploy.Plan) (deploy.Run, error) {
+	*f.released++
+	return deploy.Run{ID: "v1.2.0"}, nil
+}
+func (f fakeCI) Status(deploy.Run) (deploy.RunState, error) { return deploy.RunSucceeded, nil }
+
+type noKeys struct{}
+
+func (noKeys) Has(string) (bool, error) { return false, nil }
+func (noKeys) Put(string, string) error { return nil }
+
+func selfHosted(missing []deploy.Missing, released *int) deploy.Deployment {
+	plan := deploy.Plan{Name: "shop", Domain: "app.example.com", Target: selfupdate.Server, CI: gorelease.Local}
+	d := deploy.Deployment{Plan: plan, Local: noKeys{}}
+	d.Target = fakeTarget{id: selfupdate.Server, missing: missing}
+	d.CI = fakeCI{id: gorelease.Local, released: released}
+	return d
+}
+
+func TestServerRelease_ReadyReleasesTheTag(t *testing.T) {
+	released := 0
+	line, err := deployment.ToServer(selfHosted(nil, &released))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if released != 1 || line != "✅ Release v1.2.0 → server" {
+		t.Fatalf("released %d times, line %q", released, line)
+	}
+}
+
+func TestServerRelease_MissingIsListedNotReleased(t *testing.T) {
+	released := 0
+	missing := []deploy.Missing{{Item: lang.Text("Server installation"), Fix: deploy.FixManual}}
+	line, err := deployment.ToServer(selfHosted(missing, &released))
+	if err != nil {
+		t.Fatalf("a deployment not ready is not an error (the code is already published): %v", err)
+	}
+	if released != 0 || !strings.Contains(line, "Server installation") {
+		t.Fatalf("released %d times, line %q", released, line)
+	}
+}
+
+func TestServerRelease_OtherPlansAreLeftAlone(t *testing.T) {
+	released := 0
+	d := selfHosted(nil, &released)
+	d.Plan.Target, d.Plan.CI = goflare.Worker, gorelease.Local
+	if line, err := deployment.ToServer(d); err != nil || line != "" || released != 0 {
+		t.Fatalf("line %q, err %v, released %d", line, err, released)
+	}
+}
+
+func TestServerRelease_PushRunsItAfterTheTag(t *testing.T) {
+	mockGit := &MockGitClient{log: func(args ...any) {}}
+	dir, cleanup := testCreateGoModule("github.com/test/repo")
+	defer cleanup()
+	defer testChdir(t, dir)()
+
+	goHandler := newGoHandlerWithMockBackup(t, mockGit)
+	var gotDir string
+	goHandler.SetServerRelease(func(rootDir string) (string, error) {
+		gotDir = rootDir
+		return "✅ Release v0.0.1 → server", nil
+	})
+	result, err := goHandler.Push("test update", "v0.0.1", true, true, true, true, false, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDir == "" || !strings.Contains(result.Summary, "✅ Release v0.0.1 → server") {
+		t.Fatalf("server release not run (dir %q), summary: %s", gotDir, result.Summary)
+	}
+
+	goHandler.SetServerRelease(func(string) (string, error) { return "", errors.New("docker push denied") })
+	if _, err := goHandler.Push("test update", "v0.0.2", true, true, true, true, false, false, ""); err == nil || !strings.Contains(err.Error(), "docker push denied") {
+		t.Fatalf("a failed release must fail gopush, got %v", err)
+	}
+}

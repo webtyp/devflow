@@ -15,6 +15,8 @@ gotest [-t seconds] [go test flags]
 ```
 
 **No arguments**: Runs the full test suite (vet, race, cover, wasm, badges)
+
+Concurrent `gotest` processes share the host by slots (RAM and CPUs). The user stories (`//go:build stories`) run last and **alone on the host**: the run gives back its slot and waits until no other `gotest` holds one, because `apptest` already runs the stories in parallel up to the host's capacity.
 **With arguments**: Passes flags to `go test` (fast path, no vet/wasm/badges/cache)
 
 ### MCP Tool
