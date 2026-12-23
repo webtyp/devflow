@@ -42,9 +42,10 @@ var (
 
 // Open builds the Deployment declared in rootDir/config/deploy.go, with the person's secrets in this machine's
 // keyring: their own (keyring.PersonalService, which also holds the release signing key) and the project's.
+// log shows what a step needs from the person, like the code GitHub asks for on its device page (D38).
 // No config/deploy.go → deploy.ErrNoPlan.
-// Example: d, err := deployment.Open(".")
-func Open(rootDir string) (deploy.Deployment, error) {
+// Example: d, err := deployment.Open(".", logger)
+func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 	// No declaration is not a compile error: a module that only runs its demo has no config/ at all.
 	if _, err := os.Stat(filepath.Join(rootDir, deploy.DefaultFile)); err != nil {
 		return deploy.Deployment{}, deploy.ErrNoPlan
@@ -81,7 +82,7 @@ func Open(rootDir string) (deploy.Deployment, error) {
 	case gorelease.Local:
 		var signing gorelease.KeyStore
 		if signing, err = gorelease.OpenKeyStore(keyringauto.Provider()); err == nil {
-			ci, err = gorelease.NewCI(gorelease.CIConfig{RootDir: rootDir, KeyStore: signing, GitHub: &gitmod.GitHub{}})
+			ci, err = gorelease.NewCI(gorelease.CIConfig{RootDir: rootDir, KeyStore: signing, GitHub: &gitmod.GitHub{}, Log: log})
 		}
 	default:
 		return deploy.Deployment{}, fmt.Errorf("%w %q (available: %s, %s)", ErrUnknownCI, plan.CI, github.Actions, gorelease.Local)
@@ -122,27 +123,40 @@ func (k keyringDestination) Has(key string) (bool, error) {
 func (k keyringDestination) Put(key, value string) error { return k.kr.Set(key, value) }
 
 // ReleaseToServer is what gopush runs in a project after pushing its tag (D37): it opens the project's Deployment
-// and hands it to ToServer. A project without config/deploy.go has nothing to release: "", nil.
-// Example (cmd/gopush): goHandler.SetServerRelease(deployment.ReleaseToServer)
-func ReleaseToServer(rootDir string) (string, error) {
-	d, err := Open(rootDir)
-	if errors.Is(err, deploy.ErrNoPlan) {
-		return "", nil
+// and hands it to ToServer; log shows the person what a step needs from them. A project without config/deploy.go
+// has nothing to release: "", nil.
+// Example (cmd/gopush): goHandler.SetServerRelease(deployment.ReleaseToServer(logger))
+func ReleaseToServer(log func(...any)) func(rootDir string) (string, error) {
+	return func(rootDir string) (string, error) {
+		d, err := Open(rootDir, log)
+		if errors.Is(err, deploy.ErrNoPlan) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return ToServer(d)
 	}
-	if err != nil {
-		return "", err
-	}
-	return ToServer(d)
 }
 
 // ToServer releases the tag at HEAD to the app's own server when the plan is self-hosted and published from this
 // machine (Target selfupdate.Server, CI gorelease.Local); the server's supervisor applies it. Any other plan → "", nil.
-// When the deployment still lacks something, nothing is released and the line names what is missing: the code is
-// already published, so that is not an error.
+// When all it lacks are automatic fixes (the GitHub permission to push images, D38), it provisions them first.
+// When something else is missing, nothing is released and the line names it: the code is already published, so
+// that is not an error.
 // Example: line, err := deployment.ToServer(d) // "✅ Release v1.2.0 → server"
 func ToServer(d deploy.Deployment) (string, error) {
 	if d.Plan.Target != selfupdate.Server || d.Plan.CI != gorelease.Local {
 		return "", nil
+	}
+	missing, err := d.Check()
+	if err != nil {
+		return "", err
+	}
+	if len(missing) > 0 && allAutomatic(missing) {
+		if err := d.Provision(); err != nil {
+			return "", err
+		}
 	}
 	run, err := d.Release()
 	if errors.Is(err, deploy.ErrNotReady) {
@@ -152,4 +166,13 @@ func ToServer(d deploy.Deployment) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%s %s %s", lineReleased, run.ID, lineToServer), nil
+}
+
+func allAutomatic(missing []deploy.Missing) bool {
+	for _, m := range missing {
+		if m.Fix != deploy.FixAutomatic {
+			return false
+		}
+	}
+	return true
 }

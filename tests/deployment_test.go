@@ -20,6 +20,7 @@ func TestDeployment_SelfUpdateServer(t *testing.T) {
 	selfupdateDir, _ := filepath.Abs("../../selfupdate")
 	goreleaseDir, _ := filepath.Abs("../../gorelease")
 	keyringDir, _ := filepath.Abs("../../keyring")
+	gitDir, _ := filepath.Abs("../../git")
 	goMod := fmt.Sprintf(`module testapp
 
 go 1.24
@@ -35,8 +36,9 @@ replace (
 	webtyp.com/selfupdate => %s
 	webtyp.com/gorelease => %s
 	webtyp.com/keyring => %s
+	webtyp.com/git => %s
 )
-`, deployDir, selfupdateDir, goreleaseDir, keyringDir)
+`, deployDir, selfupdateDir, goreleaseDir, keyringDir, gitDir)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ replace (
 	if _, err := command.RunInDir(dir, "go", "mod", "tidy"); err != nil {
 		t.Fatal(err)
 	}
-	d, err := deployment.Open(dir)
+	d, err := deployment.Open(dir, func(...any) {})
 	if err != nil {
 		t.Fatalf("deployment.Open: %v", err)
 	}
@@ -61,7 +63,7 @@ replace (
 
 // A module that only runs its demo has no config/ folder: it declares no deployment, which is not a compile error.
 func TestDeployment_NoConfigFolderMeansNothingDeclared(t *testing.T) {
-	if _, err := deployment.Open(t.TempDir()); !errors.Is(err, deploy.ErrNoPlan) {
+	if _, err := deployment.Open(t.TempDir(), func(...any) {}); !errors.Is(err, deploy.ErrNoPlan) {
 		t.Fatalf("Open without config/ = %v, want deploy.ErrNoPlan", err)
 	}
 }

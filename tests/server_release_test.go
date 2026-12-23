@@ -29,13 +29,24 @@ func (f fakeTarget) Rotate(deploy.Plan, deploy.Destination) error    { return ni
 func (f fakeTarget) Runtime(deploy.Plan) deploy.Destination          { return nil }
 
 type fakeCI struct {
-	id       deploy.CIID
-	released *int
+	id         deploy.CIID
+	released   *int
+	permission *bool // nil or true: the GitHub permission to push images exists
 }
 
 func (f fakeCI) ID() deploy.CIID                                         { return f.id }
-func (f fakeCI) Check(deploy.Plan, deploy.Job) ([]deploy.Missing, error) { return nil, nil }
-func (f fakeCI) Provision(deploy.Plan, deploy.Job) error                 { return nil }
+func (f fakeCI) Check(deploy.Plan, deploy.Job) ([]deploy.Missing, error) {
+	if f.permission != nil && !*f.permission {
+		return []deploy.Missing{{Item: lang.Text("GitHub permission to publish images"), Fix: deploy.FixAutomatic}}, nil
+	}
+	return nil, nil
+}
+func (f fakeCI) Provision(deploy.Plan, deploy.Job) error {
+	if f.permission != nil {
+		*f.permission = true
+	}
+	return nil
+}
 func (f fakeCI) Secrets(deploy.Plan) deploy.Destination                  { return nil }
 func (f fakeCI) Release(deploy.Plan) (deploy.Run, error) {
 	*f.released++
@@ -111,5 +122,20 @@ func TestServerRelease_PushRunsItAfterTheTag(t *testing.T) {
 	goHandler.SetServerRelease(func(string) (string, error) { return "", errors.New("docker push denied") })
 	if _, err := goHandler.Push("test update", "v0.0.2", true, true, true, true, false, false, ""); err == nil || !strings.Contains(err.Error(), "docker push denied") {
 		t.Fatalf("a failed release must fail gopush, got %v", err)
+	}
+}
+
+// D38: when all that is missing is automatic (the GitHub permission, which asks the person for one click in the
+// browser), gopush provisions it and releases, instead of telling the person to run something.
+func TestServerRelease_AutomaticMissingIsProvisionedThenReleased(t *testing.T) {
+	released, permission := 0, false
+	d := selfHosted(nil, &released)
+	d.CI = fakeCI{id: gorelease.Local, released: &released, permission: &permission}
+	line, err := deployment.ToServer(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !permission || released != 1 || line != "✅ Release v1.2.0 → server" {
+		t.Fatalf("permission %v, released %d, line %q", permission, released, line)
 	}
 }

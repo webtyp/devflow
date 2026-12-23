@@ -97,7 +97,7 @@ Flags:
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(keepReplaces)
 	goHandler.SetWorkspaceWave(workspaceWave)
-	goHandler.SetServerRelease(deployment.ReleaseToServer)
+	goHandler.SetServerRelease(deployment.ReleaseToServer(func(a ...any) { fmt.Println(a...) }))
 
 	if cascadeOnly {
 		summary, err := goHandler.CascadeHead("")
