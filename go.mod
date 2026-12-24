@@ -13,7 +13,7 @@ require (
 	webtyp.com/device v0.1.7
 	webtyp.com/env v0.1.13
 	webtyp.com/filepath v0.1.3
-	webtyp.com/git v0.0.15
+	webtyp.com/git v0.0.16
 	webtyp.com/github v0.0.7
 	webtyp.com/goflare v0.5.188
 	webtyp.com/gorelease v0.1.122

@@ -36,8 +36,8 @@ type Go struct {
 	cascadeLedger         string
 	isCascadeDependent    bool
 	isChainDependency     bool
-	keepReplaces          bool // publish with a local replace of an unpublished module (gopush --keep-replaces)
-	workspaceWave         bool // opt-in: publish all unpublished repos in workspace (gopush --workspace)
+	keepReplaces          bool                                 // publish with a local replace of an unpublished module (gopush --keep-replaces)
+	workspaceWave         bool                                 // opt-in: publish all unpublished repos in workspace (gopush --workspace)
 	serverRelease         func(rootDir string) (string, error) // D37: after the tag is pushed (cmd/gopush: deployment.ReleaseToServer)
 	verifiedMu            sync.Mutex
 	verifiedVersions      map[string]bool
@@ -590,6 +590,14 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 			return gitmod.PushResult{}, err
 		} else if len(subTags) > 0 {
 			summary = append(summary, "✅ Submodule tags: "+strings.Join(subTags, ", "))
+		}
+	}
+
+	// 5.6 D42: the repository keeps the rule that only administrators create version tags (born with gonew; given
+	// back here to a repository created elsewhere or whose rule was removed)
+	if createdTag != "" {
+		if line := g.releaseTagsRuleLine(); line != "" {
+			summary = append(summary, line)
 		}
 	}
 
@@ -1257,4 +1265,24 @@ func hasGoGenerateDirective(dir string) bool {
 		return nil
 	})
 	return errors.Is(err, errFoundGoGenerate)
+}
+
+// releaseTagsRuleLine ensures the published repository's ReleaseTagsRule and returns the line to show: the rule was
+// added, or a warning (the code is already published). A private repository of the free plan or an origin outside
+// github.com has no rule to keep: "".
+func (g *Go) releaseTagsRuleLine() string {
+	repo, err := gitmod.OriginRepo(g.rootDir)
+	if err != nil {
+		return ""
+	}
+	created, err := (&gitmod.GitHub{}).EnsureReleaseTagsRule(repo)
+	switch {
+	case errors.Is(err, gitmod.ErrRuleNotEnforceable):
+		return ""
+	case err != nil:
+		return fmt.Sprintf("Warning: %s ruleset not checked: %v", gitmod.ReleaseTagsRule, err)
+	case created:
+		return "🔒 " + gitmod.ReleaseTagsRule + " (D42)"
+	}
+	return ""
 }
