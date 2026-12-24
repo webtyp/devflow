@@ -2,6 +2,7 @@ package devflow_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -15,16 +16,17 @@ import (
 
 // fakeTarget and fakeCI stand at the edge of deploy.Deployment: the real Deployment.Release runs over them.
 type fakeTarget struct {
-	id      deploy.TargetID
-	missing []deploy.Missing
+	id        deploy.TargetID
+	missing   []deploy.Missing
+	provision error // what Provision answers
 }
 
-func (f fakeTarget) ID() deploy.TargetID                                    { return f.id }
-func (f fakeTarget) Job(deploy.Plan) deploy.Job                             { return deploy.Job{} }
+func (f fakeTarget) ID() deploy.TargetID        { return f.id }
+func (f fakeTarget) Job(deploy.Plan) deploy.Job { return deploy.Job{} }
 func (f fakeTarget) Check(deploy.Plan, deploy.Destination) ([]deploy.Missing, error) {
 	return f.missing, nil
 }
-func (f fakeTarget) Provision(deploy.Plan, deploy.Destination) error { return nil }
+func (f fakeTarget) Provision(deploy.Plan, deploy.Destination) error { return f.provision }
 func (f fakeTarget) Rotate(deploy.Plan, deploy.Destination) error    { return nil }
 func (f fakeTarget) Runtime(deploy.Plan) deploy.Destination          { return nil }
 
@@ -34,7 +36,7 @@ type fakeCI struct {
 	permission *bool // nil or true: the GitHub permission to push images exists
 }
 
-func (f fakeCI) ID() deploy.CIID                                         { return f.id }
+func (f fakeCI) ID() deploy.CIID { return f.id }
 func (f fakeCI) Check(deploy.Plan, deploy.Job) ([]deploy.Missing, error) {
 	if f.permission != nil && !*f.permission {
 		return []deploy.Missing{{Item: lang.Text("GitHub permission to publish images"), Fix: deploy.FixAutomatic}}, nil
@@ -47,7 +49,7 @@ func (f fakeCI) Provision(deploy.Plan, deploy.Job) error {
 	}
 	return nil
 }
-func (f fakeCI) Secrets(deploy.Plan) deploy.Destination                  { return nil }
+func (f fakeCI) Secrets(deploy.Plan) deploy.Destination { return nil }
 func (f fakeCI) Release(deploy.Plan) (deploy.Run, error) {
 	*f.released++
 	return deploy.Run{ID: "v1.2.0"}, nil
@@ -137,5 +139,21 @@ func TestServerRelease_AutomaticMissingIsProvisionedThenReleased(t *testing.T) {
 	}
 	if !permission || released != 1 || line != "✅ Release v1.2.0 → server" {
 		t.Fatalf("permission %v, released %d, line %q", permission, released, line)
+	}
+}
+
+// D39: when the server install needs something only a person gives (the first-time sudo rule here), gopush does not
+// fail — the code is published — and the line carries the one command to run.
+func TestServerRelease_InstallThatNeedsAPersonIsListedNotFailed(t *testing.T) {
+	released := 0
+	d := selfHosted(nil, &released)
+	firstTime := fmt.Errorf("%w: run once in a terminal: ssh -t deploy@203.0.113.7 sudo /usr/local/bin/selfupdate install acme/shop", selfupdate.ErrNoInstallRule)
+	d.Target = fakeTarget{id: selfupdate.Server, missing: []deploy.Missing{{Item: lang.Text("Server installation"), Fix: deploy.FixAutomatic}}, provision: firstTime}
+	line, err := deployment.ToServer(d)
+	if err != nil {
+		t.Fatalf("gopush must not fail on a step only a person can do: %v", err)
+	}
+	if released != 0 || !strings.HasPrefix(line, "⚠️ not released to the server:") || !strings.Contains(line, "ssh -t deploy@203.0.113.7 sudo") {
+		t.Fatalf("released %d, line %q", released, line)
 	}
 }

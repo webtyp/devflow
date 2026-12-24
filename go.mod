@@ -49,6 +49,7 @@ require (
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/ddl v0.0.69 // indirect
 	webtyp.com/dom v0.13.48 // indirect
+	webtyp.com/env v0.1.13 // indirect
 	webtyp.com/escape v0.1.0 // indirect
 	webtyp.com/fetch v0.1.36 // indirect
 	webtyp.com/files v0.0.4 // indirect

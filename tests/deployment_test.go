@@ -59,6 +59,38 @@ replace (
 	if d.CI.ID() != gorelease.Local {
 		t.Errorf("got CI %q, want %q", d.CI.ID(), gorelease.Local)
 	}
+
+	// D39: the server's SSH destination is read from the project's .env; typed once in DEPLOY, it is saved there.
+	if err := os.MkdirAll(filepath.Join(dir, "web", "server"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "web", "server", "main.go"), []byte("package main\nfunc main(){}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := d.Target.Check(plan, nil) // server.example.com does not answer
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 2 || missing[0].Fix != deploy.FixInput {
+		t.Fatalf("without SERVER_SSH: want the SSH address asked first, got %+v", missing)
+	}
+	if err := missing[0].Accept("deploy@203.0.113.7"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, ".env")); string(got) != "SERVER_SSH=deploy@203.0.113.7\n" {
+		t.Fatalf(".env = %q", got)
+	}
+	reopened, err := deployment.Open(dir, func(...any) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err = reopened.Target.Check(plan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) != 1 || missing[0].Fix != deploy.FixAutomatic {
+		t.Fatalf("with SERVER_SSH in .env: want only the automatic install, got %+v", missing)
+	}
 }
 
 // A module that only runs its demo has no config/ folder: it declares no deployment, which is not a compile error.

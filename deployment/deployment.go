@@ -10,6 +10,7 @@ import (
 
 	"webtyp.com/command"
 	"webtyp.com/deploy"
+	"webtyp.com/env"
 	gitmod "webtyp.com/git"
 	"webtyp.com/github"
 	"webtyp.com/goflare"
@@ -67,7 +68,18 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 	case goflare.Worker:
 		target, err = goflare.NewTarget(goflare.TargetConfig{Personal: keyringauto.OpenKeyring(keyring.PersonalService), RootDir: rootDir})
 	case selfupdate.Server:
-		target, err = selfupdate.NewTarget(selfupdate.TargetConfig{RootDir: rootDir, Store: local})
+		// D39: the server's SSH destination is configuration in the project's .env (SERVER_SSH), never compiled in.
+		dotEnv := filepath.Join(rootDir, selfupdate.FileEnv)
+		serverSSH, _ := env.LookupAt(selfupdate.EnvServerSSH, dotEnv)
+		repo, _ := gitmod.OriginRepo(rootDir) // "" without a github.com origin: Provision answers ErrNoRepo
+		target, err = selfupdate.NewTarget(selfupdate.TargetConfig{
+			RootDir:       rootDir,
+			Store:         local,
+			Repo:          repo,
+			ServerSSH:     serverSSH,
+			SaveServerSSH: func(v string) error { return env.WriteAt(selfupdate.EnvServerSSH, v, dotEnv) },
+			Log:           log,
+		})
 	default:
 		return deploy.Deployment{}, fmt.Errorf("%w %q (available: %s, %s)", ErrUnknownTarget, plan.Target, goflare.Worker, selfupdate.Server)
 	}
@@ -154,7 +166,10 @@ func ToServer(d deploy.Deployment) (string, error) {
 		return "", err
 	}
 	if len(missing) > 0 && allAutomatic(missing) {
-		if err := d.Provision(); err != nil {
+		if err := d.Provision(); errors.Is(err, selfupdate.ErrNoInstallRule) || errors.Is(err, selfupdate.ErrNoServerSSH) || errors.Is(err, selfupdate.ErrNoRepo) {
+			// only a person can give this (D39): the code is published, so gopush succeeds and names the step
+			return fmt.Sprintf("%s %v", lineNotReleased, err), nil
+		} else if err != nil {
 			return "", err
 		}
 	}
