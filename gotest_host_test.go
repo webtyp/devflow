@@ -1,5 +1,4 @@
-// Root-level test (justified): exercises acquireGoTestHost — the stories pass's wait for the whole host is
-// internal to gotest; observing it through the public API would need two real gotest runs of an app with stories.
+// Root-level test (justified): exercises unexported goTestHostSlotsFor with synthetic device.Profile values.
 
 package devflow
 
@@ -7,46 +6,55 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"webtyp.com/device"
 )
 
-func TestGotestStories_WaitForTheWholeHost(t *testing.T) {
+func TestGoTestHostSlots_DynamicWithoutFixedCap(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile device.Profile
+		want    int
+	}{
+		{name: "low_ram_clamps_to_1", profile: device.Profile{Cores: 8, AvailableMemoryGB: 0.5}, want: 1},
+		{name: "medium_host", profile: device.Profile{Cores: 16, AvailableMemoryGB: 9.0}, want: 6},
+		{name: "large_host_scales_past_4", profile: device.Profile{Cores: 32, AvailableMemoryGB: 32.0}, want: 16},
+	}
+	for _, tc := range cases {
+		if got := goTestHostSlotsFor(tc.profile); got != tc.want {
+			t.Errorf("%s: goTestHostSlotsFor(%+v) = %d, want %d", tc.name, tc.profile, got, tc.want)
+		}
+	}
+}
+
+func TestAcquireGoTestSlot_RespectsLimitAndReleases(t *testing.T) {
 	t.Setenv("WEBTYP_GOTEST_QUEUE_DIR", t.TempDir())
 	t.Setenv("WEBTYP_GOTEST_NO_QUEUE", "")
 
-	other, _, err := AcquireGoTestSlot(context.Background(), 1) // another gotest is running
+	r1, _, err := AcquireGoTestSlot(context.Background(), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := make(chan func(), 1)
-	go func() {
-		release, err := acquireGoTestHost(context.Background())
-		if err != nil {
-			t.Error(err)
-		}
-		got <- release
-	}()
-	select {
-	case <-got:
-		t.Fatal("the stories took the host while another gotest held a slot")
-	case <-time.After(300 * time.Millisecond):
-	}
-	other()
-	var releaseHost func()
-	select {
-	case releaseHost = <-got:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stories never got the host after the other gotest ended")
+	r2, _, err := AcquireGoTestSlot(context.Background(), 2)
+	if err != nil {
+		r1()
+		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	if _, _, err := AcquireGoTestSlot(ctx, gotestMaxSlots); err == nil {
-		t.Fatal("another gotest started while the stories held the host")
+	if _, _, err := AcquireGoTestSlot(ctx, 2); err == nil {
+		r1()
+		r2()
+		t.Fatal("third caller acquired a slot when limit=2")
 	}
-	releaseHost()
-	release, _, err := AcquireGoTestSlot(context.Background(), gotestMaxSlots)
+
+	r1()
+	r3, _, err := AcquireGoTestSlot(context.Background(), 2)
 	if err != nil {
-		t.Fatalf("the host was not given back: %v", err)
+		r2()
+		t.Fatalf("slot was not returned after release: %v", err)
 	}
-	release()
+	r2()
+	r3()
 }

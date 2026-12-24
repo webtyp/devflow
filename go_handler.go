@@ -1,9 +1,11 @@
 package devflow
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -876,7 +878,9 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 		return CascadeOutcome{Status: CascadeStatusLocal, Reason: reason}, nil
 	}
 
-	_, _ = command.RunInDir(depDir, "go", "generate", "./...")
+	if hasGoGenerateDirective(depDir) {
+		_, _ = command.RunInDir(depDir, "go", "generate", "./...")
+	}
 
 	// 6. gotest (gate)
 	if output, err := command.RunInDir(depDir, "gotest", "-t", "60", "-skip-race", "-no-badges"); err != nil {
@@ -1214,4 +1218,43 @@ func (f fileSnapshot) restore() error {
 		return nil
 	}
 	return os.WriteFile(f.path, f.data, f.mode)
+}
+
+var errFoundGoGenerate = errors.New("found go:generate")
+
+// hasGoGenerateDirective reports whether any .go file in the module rooted at dir
+// contains a //go:generate directive, skipping hidden/vendor dirs and nested submodules.
+func hasGoGenerateDirective(dir string) bool {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path == dir {
+				return nil
+			}
+			name := d.Name()
+			if name == "vendor" || name == "node_modules" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+				return filepath.SkipDir
+			}
+			if _, statErr := os.Stat(filepath.Join(path, "go.mod")); statErr == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil || !bytes.Contains(data, []byte("//go:generate")) {
+			return nil
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "//go:generate") {
+				return errFoundGoGenerate
+			}
+		}
+		return nil
+	})
+	return errors.Is(err, errFoundGoGenerate)
 }

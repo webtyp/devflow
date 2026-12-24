@@ -372,3 +372,100 @@ func TestCascadeGate_UsesFastGotestFlags(t *testing.T) {
 		t.Errorf("gotest args must NOT contain -no-cache; got %v", gotestArgs)
 	}
 }
+
+func TestCascade_DAGSchedulerDoesNotBlockFastBranchOnSlowSibling(t *testing.T) {
+	tmp := t.TempDir()
+	rootDir := testWriteModule(t, tmp, "root")
+	testWriteModule(t, tmp, "slow", "root")
+	testWriteModule(t, tmp, "fast", "root")
+	testWriteModule(t, tmp, "fastdep", "fast")
+
+	g := newCascadeHandler(t, rootDir)
+
+	var slowDone atomic.Bool
+	var fastDepStartedBeforeSlowDone atomic.Bool
+	slowRelease := make(chan struct{})
+
+	g.SetCascadeProcessFn(func(node devflow.CascadeNode, bumps []gitmod.DepBump, rootCause string) (devflow.CascadeOutcome, error) {
+		switch node.ModulePath {
+		case "github.com/test/slow":
+			select {
+			case <-slowRelease:
+			case <-time.After(2 * time.Second):
+			}
+			slowDone.Store(true)
+		case "github.com/test/fastdep":
+			if !slowDone.Load() {
+				fastDepStartedBeforeSlowDone.Store(true)
+			}
+			close(slowRelease)
+		}
+		return devflow.CascadeOutcome{Status: devflow.CascadeStatusPublished, Version: "v1.0.1"}, nil
+	})
+	defer g.SetCascadeProcessFn(nil)
+
+	report := g.RunCascade("github.com/test/root", "v1.0.0", "", tmp)
+	if len(report.Entries) != 3 {
+		t.Fatalf("expected 3 entries; got %d", len(report.Entries))
+	}
+	if !fastDepStartedBeforeSlowDone.Load() {
+		t.Errorf("expected fastdep to start before slow sibling finished (DAG ready-queue without level barrier)")
+	}
+}
+
+func TestCascadeGate_SkipsGoGenerateWithoutDirective(t *testing.T) {
+	run := func(t *testing.T, withDirective bool) bool {
+		t.Helper()
+		tmp := t.TempDir()
+		depDir, _ := initChainRepo(t, tmp, "dep", "github.com/test/dep",
+			"module github.com/test/dep\n\ngo 1.20\n\nrequire github.com/test/lib v0.1.0\n", "v0.1.0")
+		if withDirective {
+			_ = os.WriteFile(filepath.Join(depDir, "gen.go"), []byte("package dep\n\n//go:generate echo ok\n"), 0o644)
+			for _, args := range [][]string{{"add", "gen.go"}, {"commit", "-m", "add gen"}} {
+				cmd := exec.Command("git", args...)
+				cmd.Dir = depDir
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+		}
+
+		var ranGenerate atomic.Bool
+		orig := command.Exec
+		t.Cleanup(func() { command.Exec = orig })
+		command.Exec = func(name string, args ...string) *exec.Cmd {
+			joined := strings.Join(args, " ")
+			switch name {
+			case "go":
+				if joined == "version" {
+					return exec.Command("echo", "go version go1.20 linux/amd64")
+				}
+				if joined == "mod tidy" {
+					return exec.Command("bash", "-c", "echo '// tidy' >> go.mod")
+				}
+				if strings.HasPrefix(joined, "generate ") {
+					ranGenerate.Store(true)
+				}
+				return exec.Command("true")
+			case "gotest":
+				return exec.Command("echo", "tests ok")
+			}
+			return orig(name, args...)
+		}
+
+		g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+		g.SetConsoleOutput(func(string) {})
+		g.SetRetryConfig(time.Millisecond, 1)
+		if _, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/lib", NewVersion: "v0.1.1"}}, "feat: x"); err != nil {
+			t.Fatalf("UpdateDependentModule failed: %v", err)
+		}
+		return ranGenerate.Load()
+	}
+
+	if run(t, false) {
+		t.Errorf("expected go generate to be skipped when repo has no //go:generate directive")
+	}
+	if !run(t, true) {
+		t.Errorf("expected go generate to run when repo has a //go:generate directive")
+	}
+}

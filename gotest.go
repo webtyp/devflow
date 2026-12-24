@@ -79,12 +79,11 @@ func (g *Go) Test(opts TestOptions) (string, error) {
 	}
 
 	// Full test suite (run all phases)
-	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories, opts.SkipBadges, releaseSlot)
+	return g.runFullTestSuite(moduleName, skipRace, timeoutSec, noCache, runAll, opts.SkipStories, opts.SkipBadges)
 }
 
 // runFullTestSuite executes the complete test suite (vet, race, cover, wasm, stories, badges)
-// releaseSlot gives back this process's host slot (idempotent): the stories pass waits for the whole host instead.
-func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool, skipBadges bool, releaseSlot func()) (string, error) {
+func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, noCache bool, runAll bool, skipStories bool, skipBadges bool) (string, error) {
 	// Check cache - if code hasn't changed since last successful test, return cached result
 	if !noCache {
 		cache := gitmod.NewTestCache(g.rootDir)
@@ -524,12 +523,10 @@ func (g *Go) runFullTestSuite(moduleName string, skipRace bool, timeoutSec int, 
 	}
 
 	// E2E user stories (//go:build stories): run by default whenever the repo defines them (D1).
-	// They run last and alone on the host: every other gate of this run is done, and no other gotest runs meanwhile.
+	// Browser context concurrency is governed by devbrowser.AcquireHeadless; stories keep only this
+	// process's normal gotest slot so pure-Go gotest runs in the cascade continue in parallel.
 	if !skipStories && hasStoriesTests(g.rootDir) {
-		releaseSlot()
-		releaseHost, _ := acquireGoTestHost(context.Background())
 		out, failed := g.runStoriesTests(timeoutSec)
-		releaseHost()
 		addMsg(!failed, storiesPassLabel)
 		if failed {
 			testStatus = "Failed"
