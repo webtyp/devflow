@@ -14,7 +14,7 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.15
 	webtyp.com/github v0.0.7
-	webtyp.com/goflare v0.5.181
+	webtyp.com/goflare v0.5.182
 	webtyp.com/gorelease v0.1.117
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.27
