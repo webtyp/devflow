@@ -14,15 +14,15 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.15
 	webtyp.com/github v0.0.7
-	webtyp.com/goflare v0.5.182
-	webtyp.com/gorelease v0.1.117
+	webtyp.com/goflare v0.5.183
+	webtyp.com/gorelease v0.1.118
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.27
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.59
 	webtyp.com/model v0.2.38
 	webtyp.com/modfind v0.0.11
-	webtyp.com/selfupdate v0.0.71
+	webtyp.com/selfupdate v0.0.72
 	webtyp.com/wizard v0.0.44
 )
 
