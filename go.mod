@@ -11,11 +11,12 @@ require (
 	webtyp.com/context v0.0.25
 	webtyp.com/deploy v0.2.124
 	webtyp.com/device v0.1.7
+	webtyp.com/env v0.1.13
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.15
 	webtyp.com/github v0.0.7
-	webtyp.com/goflare v0.5.183
-	webtyp.com/gorelease v0.1.118
+	webtyp.com/goflare v0.5.184
+	webtyp.com/gorelease v0.1.119
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.27
 	webtyp.com/markdown v0.0.3
@@ -49,7 +50,6 @@ require (
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/ddl v0.0.69 // indirect
 	webtyp.com/dom v0.13.48 // indirect
-	webtyp.com/env v0.1.13 // indirect
 	webtyp.com/escape v0.1.0 // indirect
 	webtyp.com/fetch v0.1.36 // indirect
 	webtyp.com/files v0.0.4 // indirect
@@ -74,5 +74,5 @@ require (
 	webtyp.com/time v0.6.10 // indirect
 	webtyp.com/tinygo v1.0.2 // indirect
 	webtyp.com/unixid v0.3.9 // indirect
-	webtyp.com/update v0.0.18 // indirect
+	webtyp.com/update v0.0.19 // indirect
 )
