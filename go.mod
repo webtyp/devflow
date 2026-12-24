@@ -12,17 +12,17 @@ require (
 	webtyp.com/deploy v0.2.124
 	webtyp.com/device v0.1.7
 	webtyp.com/filepath v0.1.3
-	webtyp.com/git v0.0.14
+	webtyp.com/git v0.0.15
 	webtyp.com/github v0.0.7
-	webtyp.com/goflare v0.5.175
-	webtyp.com/gorelease v0.1.113
+	webtyp.com/goflare v0.5.180
+	webtyp.com/gorelease v0.1.116
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.27
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.59
 	webtyp.com/model v0.2.38
 	webtyp.com/modfind v0.0.11
-	webtyp.com/selfupdate v0.0.70
+	webtyp.com/selfupdate v0.0.71
 	webtyp.com/wizard v0.0.44
 )
 
