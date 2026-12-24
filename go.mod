@@ -16,8 +16,8 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.16
 	webtyp.com/github v0.0.12
-	webtyp.com/goflare v0.5.201
-	webtyp.com/gorelease v0.1.133
+	webtyp.com/goflare v0.5.202
+	webtyp.com/gorelease v0.1.134
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.30
 	webtyp.com/markdown v0.0.3
@@ -59,7 +59,7 @@ require (
 	webtyp.com/color v0.1.26 // indirect
 	webtyp.com/country v0.0.10 // indirect
 	webtyp.com/crypto v0.0.34 // indirect
-	webtyp.com/css v0.4.51 // indirect
+	webtyp.com/css v0.4.52 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/ddl v0.0.69 // indirect
 	webtyp.com/dom v0.13.48 // indirect
@@ -85,7 +85,7 @@ require (
 	webtyp.com/router v0.5.31 // indirect
 	webtyp.com/securityevent v0.0.15 // indirect
 	webtyp.com/server v0.2.181 // indirect
-	webtyp.com/sitec v0.2.169 // indirect
+	webtyp.com/sitec v0.2.170 // indirect
 	webtyp.com/storage v0.2.17 // indirect
 	webtyp.com/svg v0.3.56 // indirect
 	webtyp.com/time v0.6.10 // indirect
