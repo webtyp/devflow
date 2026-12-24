@@ -21,6 +21,8 @@ func TestDeployment_SelfUpdateServer(t *testing.T) {
 	goreleaseDir, _ := filepath.Abs("../../gorelease")
 	keyringDir, _ := filepath.Abs("../../keyring")
 	gitDir, _ := filepath.Abs("../../git")
+	appkitcDir, _ := filepath.Abs("../../appkitc")
+	updateDir, _ := filepath.Abs("../../update")
 	goMod := fmt.Sprintf(`module testapp
 
 go 1.24
@@ -37,12 +39,14 @@ replace (
 	webtyp.com/gorelease => %s
 	webtyp.com/keyring => %s
 	webtyp.com/git => %s
+	webtyp.com/appkitc => %s
+	webtyp.com/update => %s
 )
-`, deployDir, selfupdateDir, goreleaseDir, keyringDir, gitDir)
+`, deployDir, selfupdateDir, goreleaseDir, keyringDir, gitDir, appkitcDir, updateDir)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan := deploy.Plan{Name: "myserver", Domain: "server.example.com", Target: selfupdate.Server, CI: gorelease.Local}
+	plan := deploy.Plan{Name: "myserver", Domain: "server.example.com", Target: selfupdate.Server, CI: gorelease.Actions}
 	if err := deploy.Write(dir, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -56,8 +60,8 @@ replace (
 	if d.Target.ID() != selfupdate.Server {
 		t.Errorf("got target %q, want %q", d.Target.ID(), selfupdate.Server)
 	}
-	if d.CI.ID() != gorelease.Local {
-		t.Errorf("got CI %q, want %q", d.CI.ID(), gorelease.Local)
+	if d.CI.ID() != gorelease.Actions {
+		t.Errorf("got CI %q, want %q", d.CI.ID(), gorelease.Actions)
 	}
 
 	// D39: the server's SSH destination is read from the project's .env; typed once in DEPLOY, it is saved there.

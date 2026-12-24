@@ -33,13 +33,13 @@ func (f fakeTarget) Runtime(deploy.Plan) deploy.Destination          { return ni
 type fakeCI struct {
 	id         deploy.CIID
 	released   *int
-	permission *bool // nil or true: the GitHub permission to push images exists
+	permission *bool // nil or true: the CI's automatic fix (its release workflow) is in place
 }
 
 func (f fakeCI) ID() deploy.CIID { return f.id }
 func (f fakeCI) Check(deploy.Plan, deploy.Job) ([]deploy.Missing, error) {
 	if f.permission != nil && !*f.permission {
-		return []deploy.Missing{{Item: lang.Text("GitHub permission to publish images"), Fix: deploy.FixAutomatic}}, nil
+		return []deploy.Missing{{Item: lang.Text("Release workflow"), Fix: deploy.FixAutomatic}}, nil
 	}
 	return nil, nil
 }
@@ -62,10 +62,10 @@ func (noKeys) Has(string) (bool, error) { return false, nil }
 func (noKeys) Put(string, string) error { return nil }
 
 func selfHosted(missing []deploy.Missing, released *int) deploy.Deployment {
-	plan := deploy.Plan{Name: "shop", Domain: "app.example.com", Target: selfupdate.Server, CI: gorelease.Local}
+	plan := deploy.Plan{Name: "shop", Domain: "app.example.com", Target: selfupdate.Server, CI: gorelease.Actions}
 	d := deploy.Deployment{Plan: plan, Local: noKeys{}}
 	d.Target = fakeTarget{id: selfupdate.Server, missing: missing}
-	d.CI = fakeCI{id: gorelease.Local, released: released}
+	d.CI = fakeCI{id: gorelease.Actions, released: released}
 	return d
 }
 
@@ -95,7 +95,7 @@ func TestServerRelease_MissingIsListedNotReleased(t *testing.T) {
 func TestServerRelease_OtherPlansAreLeftAlone(t *testing.T) {
 	released := 0
 	d := selfHosted(nil, &released)
-	d.Plan.Target, d.Plan.CI = goflare.Worker, gorelease.Local
+	d.Plan.Target, d.Plan.CI = goflare.Worker, gorelease.Actions
 	if line, err := deployment.ToServer(d); err != nil || line != "" || released != 0 {
 		t.Fatalf("line %q, err %v, released %d", line, err, released)
 	}
@@ -132,7 +132,7 @@ func TestServerRelease_PushRunsItAfterTheTag(t *testing.T) {
 func TestServerRelease_AutomaticMissingIsProvisionedThenReleased(t *testing.T) {
 	released, permission := 0, false
 	d := selfHosted(nil, &released)
-	d.CI = fakeCI{id: gorelease.Local, released: &released, permission: &permission}
+	d.CI = fakeCI{id: gorelease.Actions, released: &released, permission: &permission}
 	line, err := deployment.ToServer(d)
 	if err != nil {
 		t.Fatal(err)

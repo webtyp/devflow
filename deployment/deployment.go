@@ -91,13 +91,10 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 	switch plan.CI {
 	case github.Actions:
 		ci, err = github.New(github.Config{RootDir: rootDir, Runner: github.ExecRunner{}})
-	case gorelease.Local:
-		var signing gorelease.KeyStore
-		if signing, err = gorelease.OpenKeyStore(keyringauto.Provider()); err == nil {
-			ci, err = gorelease.NewCI(gorelease.CIConfig{RootDir: rootDir, KeyStore: signing, GitHub: &gitmod.GitHub{}, Log: log})
-		}
+	case gorelease.Actions:
+		ci, err = gorelease.NewCI(gorelease.CIConfig{RootDir: rootDir})
 	default:
-		return deploy.Deployment{}, fmt.Errorf("%w %q (available: %s, %s)", ErrUnknownCI, plan.CI, github.Actions, gorelease.Local)
+		return deploy.Deployment{}, fmt.Errorf("%w %q (available: %s, %s)", ErrUnknownCI, plan.CI, github.Actions, gorelease.Actions)
 	}
 	if err != nil {
 		return deploy.Deployment{}, err
@@ -151,14 +148,15 @@ func ReleaseToServer(log func(...any)) func(rootDir string) (string, error) {
 	}
 }
 
-// ToServer releases the tag at HEAD to the app's own server when the plan is self-hosted and published from this
-// machine (Target selfupdate.Server, CI gorelease.Local); the server's supervisor applies it. Any other plan → "", nil.
-// When all it lacks are automatic fixes (the GitHub permission to push images, D38), it provisions them first.
+// ToServer releases the tag at HEAD to the app's own server when the plan is self-hosted and published by the
+// app's release workflow (Target selfupdate.Server, CI gorelease.Actions, D41): GitHub builds and signs the tag just
+// pushed and the server's supervisor applies it. Any other plan → "", nil.
+// When all it lacks are automatic fixes (the release workflow file, the server installation), it provisions them first.
 // When something else is missing, nothing is released and the line names it: the code is already published, so
 // that is not an error.
 // Example: line, err := deployment.ToServer(d) // "✅ Release v1.2.0 → server"
 func ToServer(d deploy.Deployment) (string, error) {
-	if d.Plan.Target != selfupdate.Server || d.Plan.CI != gorelease.Local {
+	if d.Plan.Target != selfupdate.Server || d.Plan.CI != gorelease.Actions {
 		return "", nil
 	}
 	missing, err := d.Check()
