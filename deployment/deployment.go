@@ -39,6 +39,8 @@ var (
 	ErrUnknownTarget = errors.New("unknown deployment target")
 	// ErrUnknownCI: config/deploy.go names a CI this package does not know.
 	ErrUnknownCI = errors.New("unknown deployment CI")
+	// ErrUnknownSecretMaker: a Created secret names a CreatedBy this package does not know.
+	ErrUnknownSecretMaker = errors.New("unknown secret maker")
 )
 
 // Open builds the Deployment declared in rootDir/config/deploy.go, with the person's secrets in this machine's
@@ -100,9 +102,37 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 		return deploy.Deployment{}, err
 	}
 
-	d := deploy.Deployment{Plan: plan, Local: local}
+	makers, err := secretMakers(plan)
+	if err != nil {
+		return deploy.Deployment{}, err
+	}
+
+	d := deploy.Deployment{Plan: plan, Local: local, Makers: makers}
 	d.Target, d.CI = target, ci
 	return d, nil
+}
+
+// secretMakers builds one SecretMaker for each CreatedBy the plan names.
+func secretMakers(plan deploy.Plan) ([]deploy.SecretMaker, error) {
+	var makers []deploy.SecretMaker
+	seen := make(map[deploy.MakerID]bool)
+	for _, s := range plan.Secrets {
+		if s.Source != deploy.Created || seen[s.CreatedBy] {
+			continue
+		}
+		seen[s.CreatedBy] = true
+		switch s.CreatedBy {
+		case goflare.SiteToken:
+			m, err := goflare.NewSiteTokenMaker(goflare.SiteTokenConfig{Personal: keyringauto.OpenKeyring(keyring.PersonalService)})
+			if err != nil {
+				return nil, err
+			}
+			makers = append(makers, m)
+		default:
+			return nil, fmt.Errorf("%w %q (available: %s)", ErrUnknownSecretMaker, s.CreatedBy, goflare.SiteToken)
+		}
+	}
+	return makers, nil
 }
 
 // Local is the project's own keyring (named after its Go module) seen as a deploy.Destination:

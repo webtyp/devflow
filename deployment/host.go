@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"webtyp.com/goflare"
+	"webtyp.com/cloudflareapi"
 	"webtyp.com/keyring"
 	keyringauto "webtyp.com/keyring/auto"
 	"webtyp.com/selfupdate"
@@ -34,12 +34,12 @@ type HostProvisionConfig struct {
 	Tailscale     *tailscale.Client
 
 	// Cloudflare API settings (D4, D6). When Cloudflare != nil and AccountID != "", provisions tunnel/ingress/DNS/WAF/R2.
-	Cloudflare *goflare.CfClient
+	Cloudflare *cloudflareapi.Client
 	AccountID  string
 	ZoneID     string
 	TunnelName string
-	Ingress    []goflare.TunnelIngress
-	WAFRules   []goflare.WAFRule
+	Ingress    []cloudflareapi.TunnelIngress
+	WAFRules   []cloudflareapi.WAFRule
 	R2Bucket   string
 
 	// RunSSH runs selfupdate host remotely with secret env values passed privately (never logged).

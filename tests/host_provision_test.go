@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"webtyp.com/cloudflareapi"
 	"webtyp.com/devflow/deployment"
-	"webtyp.com/goflare"
 	"webtyp.com/tailscale"
 )
 
@@ -77,11 +77,11 @@ func TestProvisionHostOrchestratesCloudflareTailscaleAndSSH(t *testing.T) {
 		SSH:           "root@203.0.113.10",
 		AllowLANHTTPS: true,
 		Tailscale:     &tailscale.Client{Token: "ts-api", BaseURL: tsSrv.URL, HTTPClient: tsSrv.Client()},
-		Cloudflare:    &goflare.CfClient{Token: "cf-api", BaseURL: cfSrv.URL, HttpClient: cfSrv.Client()},
+		Cloudflare:    cloudflareapi.New("cf-api").WithBaseURL(cfSrv.URL).WithHTTPClient(cfSrv.Client()),
 		AccountID:     "acc1",
 		ZoneID:        "z1",
-		Ingress:       []goflare.TunnelIngress{{Hostname: "app.example.com", Service: "https://app:8444"}},
-		WAFRules:      []goflare.WAFRule{{Description: "Block admin", Expression: `starts_with(http.request.uri.path, "/admin")`, Action: "block"}},
+		Ingress:       []cloudflareapi.TunnelIngress{{Hostname: "app.example.com", Service: "https://app:8444"}},
+		WAFRules:      []cloudflareapi.WAFRule{{Description: "Block admin", Expression: `starts_with(http.request.uri.path, "/admin")`, Action: "block"}},
 		R2Bucket:      "office-backups",
 		RunSSH: func(host string, env map[string]string, args []string, line func(string)) error {
 			gotEnv = env
