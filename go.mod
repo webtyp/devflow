@@ -15,8 +15,8 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.16
 	webtyp.com/github v0.0.10
-	webtyp.com/goflare v0.5.193
-	webtyp.com/gorelease v0.1.127
+	webtyp.com/goflare v0.5.194
+	webtyp.com/gorelease v0.1.128
 	webtyp.com/keyring v0.2.17
 	webtyp.com/lang v0.1.29
 	webtyp.com/markdown v0.0.3
@@ -47,7 +47,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	howett.net/plist v1.0.0 // indirect
-	webtyp.com/appkitc v0.0.178 // indirect
+	webtyp.com/appkitc v0.0.179 // indirect
 	webtyp.com/artifacts v0.1.20 // indirect
 	webtyp.com/await v0.1.3 // indirect
 	webtyp.com/backoff v0.2.7 // indirect
