@@ -352,7 +352,7 @@ func activeJulesSession() (sessionID, apiKey string, err error) {
 }
 
 func (c *CodeJob) runSetupWizard() error {
-	wiz := wizard.New(func(_ *context.Context) {
+	wiz := wizard.New("CodejobSetup", func(_ *context.Context) {
 		fmt.Println("\n✅ Jules API key saved. Run 'codejob' to dispatch a task.")
 	}, c)
 
