@@ -85,6 +85,9 @@ replace (
 	if got, _ := os.ReadFile(filepath.Join(dir, ".env")); string(got) != "SERVER_SSH=deploy@203.0.113.7\n" {
 		t.Fatalf(".env = %q", got)
 	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("SERVER_SSH=deploy@203.0.113.7\nSERVER_ADMIN=boss\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// This `ssh` stands for a server with everything in place: it notes who it was asked for and prints nothing.
 	bin := t.TempDir()
 	asked := filepath.Join(bin, "asked")
@@ -110,6 +113,16 @@ replace (
 	}
 	if got, _ := os.ReadFile(asked); !strings.Contains(string(got), "-- deploy@203.0.113.7 ") {
 		t.Fatalf("ssh was asked for %q, want the server of .env", got)
+	}
+	// A server that does not know the user is prepared as the administrator of .env.
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho \"$@\" > "+asked+"\necho 'Permission denied (publickey).'; exit 255\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Target.Check(plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(asked); !strings.Contains(string(got), "-- boss@203.0.113.7 ") {
+		t.Fatalf("ssh was asked for %q, want the administrator of .env", got)
 	}
 }
 

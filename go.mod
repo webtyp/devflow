@@ -24,7 +24,7 @@ require (
 	webtyp.com/mcp v0.3.61
 	webtyp.com/model v0.3.0
 	webtyp.com/modfind v0.0.12
-	webtyp.com/selfupdate v0.1.0
+	webtyp.com/selfupdate v0.2.0
 	webtyp.com/tailscale v0.0.2
 	webtyp.com/wizard v0.0.47
 )

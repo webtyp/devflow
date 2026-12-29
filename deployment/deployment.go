@@ -80,6 +80,7 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 		// D39: the server's SSH destination is configuration in the project's .env (SERVER_SSH), never compiled in.
 		dotEnv := filepath.Join(rootDir, selfupdate.FileEnv)
 		serverSSH, _ := env.LookupAt(selfupdate.EnvServerSSH, dotEnv)
+		serverAdmin, _ := env.LookupAt(selfupdate.EnvServerAdmin, dotEnv)
 		lanAddress, _ := env.LookupAt(selfupdate.EnvLANAddress, dotEnv)
 		repo, _ := gitmod.OriginRepo(rootDir) // "" without a github.com origin: Check asks for one
 		personal := keyringauto.OpenKeyring(keyring.PersonalService)
@@ -93,6 +94,8 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 			Repo:            repo,
 			ServerSSH:       serverSSH,
 			SaveServerSSH:   func(v string) error { return env.WriteAt(selfupdate.EnvServerSSH, v, dotEnv) },
+			ServerAdmin:     serverAdmin,
+			SaveServerAdmin: func(v string) error { return env.WriteAt(selfupdate.EnvServerAdmin, v, dotEnv) },
 			LANAddress:      lanAddress,
 			GitHubToken:     func() (string, error) { return keyOrEmpty(personal, KeyGitHubServerToken) },
 			SaveGitHubToken: func(v string) error { return personal.Set(KeyGitHubServerToken, v) },
