@@ -10,7 +10,7 @@ require (
 	webtyp.com/cloudflareapi v0.1.0
 	webtyp.com/command v0.0.4
 	webtyp.com/context v0.0.25
-	webtyp.com/deploy v0.3.0
+	webtyp.com/deploy v0.3.1
 	webtyp.com/device v0.1.7
 	webtyp.com/env v0.1.13
 	webtyp.com/filepath v0.1.3
@@ -24,7 +24,7 @@ require (
 	webtyp.com/mcp v0.3.61
 	webtyp.com/model v0.3.0
 	webtyp.com/modfind v0.0.12
-	webtyp.com/selfupdate v0.2.0
+	webtyp.com/selfupdate v0.2.1
 	webtyp.com/tailscale v0.0.2
 	webtyp.com/wizard v0.0.47
 )
