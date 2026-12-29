@@ -1,6 +1,11 @@
 package devflow
 
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
 
 // ParseCLIArgs parses command line arguments for devflow tools (gopush, gotest): the message, the tag, and whether
 // help was requested.
@@ -16,6 +21,64 @@ func ParseCLIArgs(args []string) (message, tag string, isHelp bool) {
 		tag = args[2]
 	}
 	return
+}
+
+// ErrGoPushArgs: gopush was given something it does not know. It publishes nothing: a mistyped option taken as the
+// commit message would push the whole replace chain.
+var ErrGoPushArgs = errors.New("gopush: nothing was published")
+
+var versionTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// GoPushOptions are the parsed arguments of the gopush CLI.
+type GoPushOptions struct {
+	Message string
+	Tag     string // "" = the next patch version
+	IsHelp  bool
+
+	SkipRace      bool
+	NoCascade     bool
+	KeepReplaces  bool
+	CascadeOnly   bool
+	WorkspaceWave bool
+}
+
+// ParseGoPushArgs parses `gopush 'message' [tag] [flags]`; flags may go anywhere.
+// Example: opts, err := devflow.ParseGoPushArgs(os.Args[1:])
+func ParseGoPushArgs(args []string) (GoPushOptions, error) {
+	var opts GoPushOptions
+	var positional []string
+	for _, arg := range args {
+		switch {
+		case isHelpToken(arg):
+			opts.IsHelp = true
+		case arg == "--skip-race" || arg == "-R":
+			opts.SkipRace = true
+		case arg == "--no-cascade":
+			opts.NoCascade = true
+		case arg == "--keep-replaces":
+			opts.KeepReplaces = true
+		case arg == "--cascade-only":
+			opts.CascadeOnly = true
+		case arg == "--workspace":
+			opts.WorkspaceWave = true
+		case strings.HasPrefix(arg, "-"):
+			return GoPushOptions{}, fmt.Errorf("%w: unknown option %q", ErrGoPushArgs, arg)
+		default:
+			positional = append(positional, arg)
+		}
+	}
+	if len(positional) > 0 {
+		opts.Message = positional[0]
+	}
+	if len(positional) > 1 {
+		if opts.Tag = positional[1]; !versionTag.MatchString(opts.Tag) {
+			return GoPushOptions{}, fmt.Errorf("%w: %q is not a version like v1.2.3 (is the message between quotes?)", ErrGoPushArgs, opts.Tag)
+		}
+	}
+	if len(positional) > 2 {
+		return GoPushOptions{}, fmt.Errorf("%w: unexpected %q", ErrGoPushArgs, positional[2])
+	}
+	return opts, nil
 }
 
 const (
@@ -76,6 +139,9 @@ func ParseCodeJobFlags(args []string) CodeJobCLIOpts {
 		} else if arg == "--visibility" && i+1 < len(args) {
 			opts.Visibility = args[i+1]
 			i++
+		} else if strings.HasPrefix(arg, "-") {
+			opts.ParseError = "codejob: unknown option \"" + arg + "\"; run codejob for help"
+			return opts
 		} else {
 			remaining = append(remaining, arg)
 		}

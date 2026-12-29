@@ -1,6 +1,7 @@
 package devflow_test
 
 import (
+	"errors"
 	"testing"
 
 	"webtyp.com/devflow"
@@ -88,36 +89,31 @@ func TestParseCLIArgs(t *testing.T) {
 	}
 }
 
-func TestParseCLIArgs_NoCascadeFlag(t *testing.T) {
-	// Simulated main logic for flag filtering
-	filter := func(args []string) (bool, []string) {
-		var noCascade bool
-		filtered := []string{args[0]}
-		for _, arg := range args[1:] {
-			if arg == "--no-cascade" {
-				noCascade = true
-			} else {
-				filtered = append(filtered, arg)
-			}
+func TestParseGoPushArgs(t *testing.T) {
+	opts, err := devflow.ParseGoPushArgs([]string{"--no-cascade", "feat: test", "v0.3.0", "-R"})
+	want := devflow.GoPushOptions{Message: "feat: test", Tag: "v0.3.0", NoCascade: true, SkipRace: true}
+	if err != nil || opts != want {
+		t.Fatalf("got %+v, %v; want %+v", opts, err, want)
+	}
+	if opts, err = devflow.ParseGoPushArgs([]string{"--help"}); err != nil || !opts.IsHelp {
+		t.Fatalf("--help: %+v, %v", opts, err)
+	}
+}
+
+// Regression: `gopush --version` took the option as the commit message and published the whole replace chain.
+func TestParseGoPushArgs_RefusesWhatItDoesNotKnow(t *testing.T) {
+	for _, args := range [][]string{
+		{"--version"},
+		{"feat: test", "--no-cascde"},
+		{"fix:", "bug"}, // a message without quotes
+		{"feat: test", "v0.3.0", "extra"},
+	} {
+		if opts, err := devflow.ParseGoPushArgs(args); !errors.Is(err, devflow.ErrGoPushArgs) {
+			t.Errorf("%q was accepted: %+v, %v", args, opts, err)
 		}
-		return noCascade, filtered
 	}
-
-	args := []string{"gopush", "feat: test", "--no-cascade"}
-	noCascade, filtered := filter(args)
-	if !noCascade {
-		t.Fatal("expected noCascade to be true")
-	}
-	msg, _, _ := devflow.ParseCLIArgs(filtered)
-	if msg != "feat: test" {
-		t.Errorf("expected message 'feat: test', got %q", msg)
-	}
-
-	// Absent case
-	args = []string{"gopush", "feat: test"}
-	noCascade, _ = filter(args)
-	if noCascade {
-		t.Fatal("expected noCascade to be false")
+	if opts := devflow.ParseCodeJobFlags([]string{"codejob", "close", "--version"}); opts.ParseError == "" {
+		t.Errorf("codejob close --version was accepted: %+v", opts)
 	}
 }
 

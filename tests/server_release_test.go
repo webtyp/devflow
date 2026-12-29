@@ -16,9 +16,9 @@ import (
 
 // fakeTarget and fakeCI stand at the edge of deploy.Deployment: the real Deployment.Release runs over them.
 type fakeTarget struct {
-	id        deploy.TargetID
-	missing   []deploy.Missing
-	provision error // what Provision answers
+	id      deploy.TargetID
+	missing []deploy.Missing
+	install error // what InstallVersion answers
 }
 
 func (f fakeTarget) ID() deploy.TargetID        { return f.id }
@@ -26,9 +26,11 @@ func (f fakeTarget) Job(deploy.Plan) deploy.Job { return deploy.Job{} }
 func (f fakeTarget) Check(deploy.Plan, deploy.Destination) ([]deploy.Missing, error) {
 	return f.missing, nil
 }
-func (f fakeTarget) Provision(deploy.Plan, deploy.Destination) error { return f.provision }
+func (f fakeTarget) Provision(deploy.Plan, deploy.Destination) error { return nil }
 func (f fakeTarget) Rotate(deploy.Plan, deploy.Destination) error    { return nil }
 func (f fakeTarget) Runtime(deploy.Plan) deploy.Destination          { return nil }
+
+func (f fakeTarget) InstallVersion(deploy.Plan, string) error { return f.install }
 
 type fakeCI struct {
 	id         deploy.CIID
@@ -71,11 +73,11 @@ func selfHosted(missing []deploy.Missing, released *int) deploy.Deployment {
 
 func TestServerRelease_ReadyReleasesTheTag(t *testing.T) {
 	released := 0
-	line, err := deployment.ToServer(selfHosted(nil, &released))
+	line, err := deployment.ToServer(selfHosted(nil, &released), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if released != 1 || line != "✅ Release v1.2.0 → server" {
+	if released != 1 || line != "✅ Release v1.2.0 installed on the server" {
 		t.Fatalf("released %d times, line %q", released, line)
 	}
 }
@@ -83,7 +85,7 @@ func TestServerRelease_ReadyReleasesTheTag(t *testing.T) {
 func TestServerRelease_MissingIsListedNotReleased(t *testing.T) {
 	released := 0
 	missing := []deploy.Missing{{Item: lang.Text("Server installation"), Fix: deploy.FixManual}}
-	line, err := deployment.ToServer(selfHosted(missing, &released))
+	line, err := deployment.ToServer(selfHosted(missing, &released), nil)
 	if err != nil {
 		t.Fatalf("a deployment not ready is not an error (the code is already published): %v", err)
 	}
@@ -96,7 +98,7 @@ func TestServerRelease_OtherPlansAreLeftAlone(t *testing.T) {
 	released := 0
 	d := selfHosted(nil, &released)
 	d.Plan.Target, d.Plan.CI = goflare.Worker, gorelease.Actions
-	if line, err := deployment.ToServer(d); err != nil || line != "" || released != 0 {
+	if line, err := deployment.ToServer(d, nil); err != nil || line != "" || released != 0 {
 		t.Fatalf("line %q, err %v, released %d", line, err, released)
 	}
 }
@@ -111,13 +113,13 @@ func TestServerRelease_PushRunsItAfterTheTag(t *testing.T) {
 	var gotDir string
 	goHandler.SetServerRelease(func(rootDir string) (string, error) {
 		gotDir = rootDir
-		return "✅ Release v0.0.1 → server", nil
+		return "✅ Release v0.0.1 installed on the server", nil
 	})
 	result, err := goHandler.Push("test update", "v0.0.1", true, true, true, true, false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotDir == "" || !strings.Contains(result.Summary, "✅ Release v0.0.1 → server") {
+	if gotDir == "" || !strings.Contains(result.Summary, "✅ Release v0.0.1 installed on the server") {
 		t.Fatalf("server release not run (dir %q), summary: %s", gotDir, result.Summary)
 	}
 
@@ -133,11 +135,11 @@ func TestServerRelease_AutomaticMissingIsProvisionedThenReleased(t *testing.T) {
 	released, permission := 0, false
 	d := selfHosted(nil, &released)
 	d.CI = fakeCI{id: gorelease.Actions, released: &released, permission: &permission}
-	line, err := deployment.ToServer(d)
+	line, err := deployment.ToServer(d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !permission || released != 1 || line != "✅ Release v1.2.0 → server" {
+	if !permission || released != 1 || line != "✅ Release v1.2.0 installed on the server" {
 		t.Fatalf("permission %v, released %d, line %q", permission, released, line)
 	}
 }
@@ -148,12 +150,23 @@ func TestServerRelease_InstallThatNeedsAPersonIsListedNotFailed(t *testing.T) {
 	released := 0
 	d := selfHosted(nil, &released)
 	firstTime := fmt.Errorf("%w: run once in a terminal: ssh -t deploy@203.0.113.7 sudo /usr/local/bin/selfupdate install acme/shop", selfupdate.ErrNoInstallRule)
-	d.Target = fakeTarget{id: selfupdate.Server, missing: []deploy.Missing{{Item: lang.Text("Server installation"), Fix: deploy.FixAutomatic}}, provision: firstTime}
-	line, err := deployment.ToServer(d)
+	d.Target = fakeTarget{id: selfupdate.Server, install: firstTime}
+	line, err := deployment.ToServer(d, nil)
 	if err != nil {
 		t.Fatalf("gopush must not fail on a step only a person can do: %v", err)
 	}
-	if released != 0 || !strings.HasPrefix(line, "⚠️ not released to the server:") || !strings.Contains(line, "ssh -t deploy@203.0.113.7 sudo") {
-		t.Fatalf("released %d, line %q", released, line)
+	if !strings.HasPrefix(line, "⚠️ published but not installed on the server:") || !strings.Contains(line, "ssh -t deploy@203.0.113.7 sudo") {
+		t.Fatalf("line %q", line)
+	}
+}
+
+// D46: gopush never says a version is on the server when the server took it back.
+func TestServerRelease_VersionTheServerTookBackFailsGopush(t *testing.T) {
+	released := 0
+	d := selfHosted(nil, &released)
+	d.Target = fakeTarget{id: selfupdate.Server, install: fmt.Errorf("%w v1.2.0: %v", selfupdate.ErrNotInstalled, selfupdate.ErrUnhealthy)}
+	line, err := deployment.ToServer(d, nil)
+	if line != "" || !errors.Is(err, deployment.ErrNotOnServer) || !strings.Contains(err.Error(), "did not become healthy") {
+		t.Fatalf("line %q, err %v; want ErrNotOnServer with the server's reason", line, err)
 	}
 }

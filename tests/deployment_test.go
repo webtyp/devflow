@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"webtyp.com/command"
@@ -71,11 +72,11 @@ replace (
 	if err := os.WriteFile(filepath.Join(dir, "web", "server", "main.go"), []byte("package main\nfunc main(){}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	missing, err := d.Target.Check(plan, nil) // server.example.com does not answer
+	missing, err := d.Target.Check(plan, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(missing) != 2 || missing[0].Fix != deploy.FixInput {
+	if len(missing) != 1 || missing[0].Fix != deploy.FixInput {
 		t.Fatalf("without SERVER_SSH: want the SSH address asked first, got %+v", missing)
 	}
 	if err := missing[0].Accept("deploy@203.0.113.7"); err != nil {
@@ -83,6 +84,18 @@ replace (
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, ".env")); string(got) != "SERVER_SSH=deploy@203.0.113.7\n" {
 		t.Fatalf(".env = %q", got)
+	}
+	// This `ssh` stands for a server with everything in place: it notes who it was asked for and prints nothing.
+	bin := t.TempDir()
+	asked := filepath.Join(bin, "asked")
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho \"$@\" > "+asked+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/acme/shop.git"}} {
+		if _, err := command.RunInDir(dir, "git", args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	reopened, err := deployment.Open(dir, func(...any) {})
 	if err != nil {
@@ -92,8 +105,11 @@ replace (
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(missing) != 1 || missing[0].Fix != deploy.FixAutomatic {
-		t.Fatalf("with SERVER_SSH in .env: want only the automatic install, got %+v", missing)
+	if len(missing) != 0 {
+		t.Fatalf("with SERVER_SSH in .env and a server that has everything: got %+v", missing)
+	}
+	if got, _ := os.ReadFile(asked); !strings.Contains(string(got), "-- deploy@203.0.113.7 ") {
+		t.Fatalf("ssh was asked for %q, want the server of .env", got)
 	}
 }
 

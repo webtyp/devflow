@@ -26,11 +26,16 @@ const (
 	vetDeployTag = "deploy"
 	vetConfigPkg = "./config/"
 
-	lineReleased    = "✅ Release"
-	lineToServer    = "→ server"
-	lineNotReleased = "⚠️ not released to the server:"
-	lineHowToFix    = "open the DEPLOY tab of webtyp to finish it"
+	lineReleased     = "✅ Release"
+	lineToServer     = "installed on the server"
+	lineNotReleased  = "⚠️ not released to the server:"
+	lineNotInstalled = "⚠️ published but not installed on the server:"
+	lineHowToFix     = "open the DEPLOY tab of webtyp to finish it"
+	lineWaiting      = "waiting for GitHub to build and sign"
 )
+
+// KeyGitHubServerToken is the entry of the person's keyring with the GitHub token DEPLOY hands to a new server.
+const KeyGitHubServerToken = "github_packages_token"
 
 var (
 	// ErrDeclarationDoesNotCompile: config/deploy.go exists but `go vet -tags deploy ./config/` fails.
@@ -41,6 +46,8 @@ var (
 	ErrUnknownCI = errors.New("unknown deployment CI")
 	// ErrUnknownSecretMaker: a Created secret names a CreatedBy this package does not know.
 	ErrUnknownSecretMaker = errors.New("unknown secret maker")
+	// ErrNotOnServer: the version is published (its code is already pushed) but the server does not run it.
+	ErrNotOnServer = errors.New("the version is published but the server does not run it")
 )
 
 // Open builds the Deployment declared in rootDir/config/deploy.go, with the person's secrets in this machine's
@@ -73,14 +80,24 @@ func Open(rootDir string, log func(...any)) (deploy.Deployment, error) {
 		// D39: the server's SSH destination is configuration in the project's .env (SERVER_SSH), never compiled in.
 		dotEnv := filepath.Join(rootDir, selfupdate.FileEnv)
 		serverSSH, _ := env.LookupAt(selfupdate.EnvServerSSH, dotEnv)
-		repo, _ := gitmod.OriginRepo(rootDir) // "" without a github.com origin: Provision answers ErrNoRepo
+		lanAddress, _ := env.LookupAt(selfupdate.EnvLANAddress, dotEnv)
+		repo, _ := gitmod.OriginRepo(rootDir) // "" without a github.com origin: Check asks for one
+		personal := keyringauto.OpenKeyring(keyring.PersonalService)
+		dnsToken, makerErr := goflare.NewDNSTokenMaker(goflare.ZoneTokenConfig{Personal: personal})
+		if makerErr != nil {
+			return deploy.Deployment{}, makerErr
+		}
 		target, err = selfupdate.NewTarget(selfupdate.TargetConfig{
-			RootDir:       rootDir,
-			Store:         local,
-			Repo:          repo,
-			ServerSSH:     serverSSH,
-			SaveServerSSH: func(v string) error { return env.WriteAt(selfupdate.EnvServerSSH, v, dotEnv) },
-			Log:           log,
+			RootDir:         rootDir,
+			Store:           local,
+			Repo:            repo,
+			ServerSSH:       serverSSH,
+			SaveServerSSH:   func(v string) error { return env.WriteAt(selfupdate.EnvServerSSH, v, dotEnv) },
+			LANAddress:      lanAddress,
+			GitHubToken:     func() (string, error) { return keyOrEmpty(personal, KeyGitHubServerToken) },
+			SaveGitHubToken: func(v string) error { return personal.Set(KeyGitHubServerToken, v) },
+			DNSTokenMaker:   dnsToken,
+			Log:             log,
 		})
 	default:
 		return deploy.Deployment{}, fmt.Errorf("%w %q (available: %s, %s)", ErrUnknownTarget, plan.Target, goflare.Worker, selfupdate.Server)
@@ -123,7 +140,7 @@ func secretMakers(plan deploy.Plan) ([]deploy.SecretMaker, error) {
 		seen[s.CreatedBy] = true
 		switch s.CreatedBy {
 		case goflare.SiteToken:
-			m, err := goflare.NewSiteTokenMaker(goflare.SiteTokenConfig{Personal: keyringauto.OpenKeyring(keyring.PersonalService)})
+			m, err := goflare.NewSiteTokenMaker(goflare.ZoneTokenConfig{Personal: keyringauto.OpenKeyring(keyring.PersonalService)})
 			if err != nil {
 				return nil, err
 			}
@@ -133,6 +150,15 @@ func secretMakers(plan deploy.Plan) ([]deploy.SecretMaker, error) {
 		}
 	}
 	return makers, nil
+}
+
+// keyOrEmpty is the value of key, "" when the keyring has none.
+func keyOrEmpty(kr *keyring.Keyring, key string) (string, error) {
+	v, err := kr.Get(key)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", nil
+	}
+	return v, err
 }
 
 // Local is the project's own keyring (named after its Go module) seen as a deploy.Destination:
@@ -174,18 +200,19 @@ func ReleaseToServer(log func(...any)) func(rootDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return ToServer(d)
+		return ToServer(d, log)
 	}
 }
 
-// ToServer releases the tag at HEAD to the app's own server when the plan is self-hosted and published by the
+// ToServer puts the tag at HEAD to work on the app's own server when the plan is self-hosted and published by the
 // app's release workflow (Target selfupdate.Server, CI gorelease.Actions, D41): GitHub builds and signs the tag just
-// pushed and the server's supervisor applies it. Any other plan → "", nil.
-// When all it lacks are automatic fixes (the release workflow file, the server installation), it provisions them first.
-// When something else is missing, nothing is released and the line names it: the code is already published, so
-// that is not an error.
-// Example: line, err := deployment.ToServer(d) // "✅ Release v1.2.0 → server"
-func ToServer(d deploy.Deployment) (string, error) {
+// pushed, and once it is published the server installs it over SSH (D46). It returns when the server runs it, so the
+// line is true when a person reads it. Any other plan → "", nil.
+// When all it lacks are automatic fixes (the release workflow file), it provisions them first. When something only a
+// person can give is missing, the line names it: the code is already published, so that is not an error. A version
+// that GitHub could not build or that the server took back is one.
+// Example: line, err := deployment.ToServer(d, log) // "✅ Release v1.2.0 installed on the server"
+func ToServer(d deploy.Deployment, log func(...any)) (string, error) {
 	if d.Plan.Target != selfupdate.Server || d.Plan.CI != gorelease.Actions {
 		return "", nil
 	}
@@ -194,10 +221,7 @@ func ToServer(d deploy.Deployment) (string, error) {
 		return "", err
 	}
 	if len(missing) > 0 && allAutomatic(missing) {
-		if err := d.Provision(); errors.Is(err, selfupdate.ErrNoInstallRule) || errors.Is(err, selfupdate.ErrNoServerSSH) || errors.Is(err, selfupdate.ErrNoRepo) {
-			// only a person can give this (D39): the code is published, so gopush succeeds and names the step
-			return fmt.Sprintf("%s %v", lineNotReleased, err), nil
-		} else if err != nil {
+		if err := d.Provision(); err != nil {
 			return "", err
 		}
 	}
@@ -207,6 +231,16 @@ func ToServer(d deploy.Deployment) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if log != nil {
+		log(lineWaiting, run.ID, run.URL)
+	}
+	err = d.WaitUntilInstalled(run, nil)
+	if errors.Is(err, selfupdate.ErrNoInstallRule) || errors.Is(err, selfupdate.ErrNoServerSSH) || errors.Is(err, selfupdate.ErrNoGitHubToken) {
+		return fmt.Sprintf("%s %v; %s", lineNotInstalled, err, lineHowToFix), nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotOnServer, err)
 	}
 	return fmt.Sprintf("%s %s %s", lineReleased, run.ID, lineToServer), nil
 }

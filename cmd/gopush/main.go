@@ -37,39 +37,13 @@ Flags:
 `)
 	}
 
-	// Pre-process flags to keep positional args consistent
-	var skipRace bool
-	var noCascade bool
-	var keepReplaces bool
-	var cascadeOnly bool
-	var workspaceWave bool
-	filteredArgs := []string{os.Args[0]}
-	for _, arg := range os.Args[1:] {
-		switch arg {
-		case "--skip-race", "-R":
-			skipRace = true
-		case "--no-cascade":
-			noCascade = true
-		case "--keep-replaces":
-			keepReplaces = true
-		case "--cascade-only":
-			cascadeOnly = true
-		case "--workspace":
-			workspaceWave = true
-		default:
-			filteredArgs = append(filteredArgs, arg)
-		}
+	opts, err := devflow.ParseGoPushArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
-
-	message, tag, isHelp := devflow.ParseCLIArgs(filteredArgs)
-
-	if isHelp {
-		usage()
-		os.Exit(0)
-	}
-
 	// Message is mandatory to publish, unless in an active codejob session
-	if !cascadeOnly && message == "" && !devflow.IsEnvironmentValid(".env") {
+	if opts.IsHelp || (!opts.CascadeOnly && opts.Message == "" && !devflow.IsEnvironmentValid(".env")) {
 		usage()
 		os.Exit(0)
 	}
@@ -95,11 +69,11 @@ Flags:
 		os.Exit(1)
 	}
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
-	goHandler.SetKeepReplaces(keepReplaces)
-	goHandler.SetWorkspaceWave(workspaceWave)
+	goHandler.SetKeepReplaces(opts.KeepReplaces)
+	goHandler.SetWorkspaceWave(opts.WorkspaceWave)
 	goHandler.SetServerRelease(deployment.ReleaseToServer(func(a ...any) { fmt.Println(a...) }))
 
-	if cascadeOnly {
+	if opts.CascadeOnly {
 		summary, err := goHandler.CascadeHead("")
 		if err != nil {
 			fmt.Println("Cascade failed:", err)
@@ -110,7 +84,7 @@ Flags:
 	}
 
 	// Run Push with parsed options
-	summary, err := goHandler.Push(message, tag, false, skipRace, noCascade, false, false, false, "")
+	summary, err := goHandler.Push(opts.Message, opts.Tag, false, opts.SkipRace, opts.NoCascade, false, false, false, "")
 	if err != nil {
 		fmt.Println("Push failed:", err)
 		os.Exit(1)
