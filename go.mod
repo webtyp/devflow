@@ -10,6 +10,7 @@ require (
 	webtyp.com/cloudflareapi v0.1.0
 	webtyp.com/command v0.0.4
 	webtyp.com/context v0.0.25
+	webtyp.com/crypto v0.0.34
 	webtyp.com/deploy v0.3.1
 	webtyp.com/device v0.1.7
 	webtyp.com/env v0.1.13
@@ -17,14 +18,14 @@ require (
 	webtyp.com/git v0.0.17
 	webtyp.com/github v0.0.12
 	webtyp.com/goflare v0.6.3
-	webtyp.com/gorelease v0.1.139
+	webtyp.com/gorelease v0.2.1
 	webtyp.com/keyring v0.2.18
 	webtyp.com/lang v0.1.30
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.62
 	webtyp.com/model v0.3.0
 	webtyp.com/modfind v0.0.12
-	webtyp.com/selfupdate v0.2.1
+	webtyp.com/selfupdate v0.3.0
 	webtyp.com/tailscale v0.0.2
 	webtyp.com/wizard v0.0.47
 )
@@ -59,7 +60,6 @@ require (
 	webtyp.com/color v0.1.27 // indirect
 	webtyp.com/components v0.9.0 // indirect
 	webtyp.com/country v0.0.10 // indirect
-	webtyp.com/crypto v0.0.34 // indirect
 	webtyp.com/css v0.4.53 // indirect
 	webtyp.com/dbus v0.1.1 // indirect
 	webtyp.com/ddl v0.0.70 // indirect

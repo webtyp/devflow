@@ -129,6 +129,30 @@ func TestServerRelease_PushRunsItAfterTheTag(t *testing.T) {
 	}
 }
 
+// A server that cannot take the version stops gopush before the tag: nothing is published. This computer is the one
+// that builds it there, so gopush says so and releases it as any other.
+func TestServerRelease_AServerThatIsNotReadyStopsBeforeTheTag(t *testing.T) {
+	dir, cleanup := testCreateGoModule("github.com/test/repo")
+	defer cleanup()
+	defer testChdir(t, dir)()
+	goHandler := newGoHandlerWithMockBackup(t, &MockGitClient{log: func(...any) {}})
+	released := 0
+	goHandler.SetServerRelease(func(string) (string, error) { released++; return "", nil })
+	goHandler.SetServerCheck(func(string) error { return deployment.ErrServerNotReady })
+	result, err := goHandler.Push("test update", "v0.0.1", true, true, true, true, false, false, "")
+	if !errors.Is(err, deployment.ErrServerNotReady) || result.Tag != "" || released != 0 {
+		t.Fatalf("tag %q, released %d, err %v", result.Tag, released, err)
+	}
+
+	d := selfHosted(nil, &released)
+	d.Plan.CI, d.CI = gorelease.ThisComputer, fakeCI{id: gorelease.ThisComputer, released: &released}
+	var said strings.Builder
+	line, err := deployment.ToServer(d, func(a ...any) { fmt.Fprintln(&said, a...) })
+	if err != nil || line != "✅ Release v1.2.0 installed on the server" || released != 1 || strings.Contains(said.String(), "GitHub") {
+		t.Fatalf("line %q, released %d, err %v, said %s", line, released, err, said.String())
+	}
+}
+
 // D38: when all that is missing is automatic (the GitHub permission, which asks the person for one click in the
 // browser), gopush provisions it and releases, instead of telling the person to run something.
 func TestServerRelease_AutomaticMissingIsProvisionedThenReleased(t *testing.T) {

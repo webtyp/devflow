@@ -38,6 +38,7 @@ type Go struct {
 	isChainDependency     bool
 	keepReplaces          bool                                 // publish with a local replace of an unpublished module (gopush --keep-replaces)
 	workspaceWave         bool                                 // opt-in: publish all unpublished repos in workspace (gopush --workspace)
+	serverCheck           func(rootDir string) error           // before the tag (cmd/gopush: deployment.CheckServer)
 	serverRelease         func(rootDir string) (string, error) // D37: after the tag is pushed (cmd/gopush: deployment.ReleaseToServer)
 	verifiedMu            sync.Mutex
 	verifiedVersions      map[string]bool
@@ -135,6 +136,10 @@ func NewGo(gitHandler gitmod.GitClient) (*Go, error) {
 
 // SetRetryConfig sets the retry configuration for network operations
 // SetWorkspaceWave enables publishing all unpublished repos across the workspace in one wave.
+// SetServerCheck sets what Push asks before it tests, tags or pushes anything; an error stops it.
+// Example (cmd/gopush): goHandler.SetServerCheck(deployment.CheckServer(logger))
+func (g *Go) SetServerCheck(fn func(rootDir string) error) { g.serverCheck = fn }
+
 // SetServerRelease sets what Push runs in the published project once its tag is pushed — never in a cascade
 // dependent or a replace-chain dependency: it releases that tag to the app's server and returns one summary line.
 // Example (cmd/gopush): goHandler.SetServerRelease(deployment.ReleaseToServer)
@@ -483,6 +488,13 @@ func (g *Go) Push(message, tag string, skipTests, skipRace, skipDependents, skip
 	// 1.5 A tag is about to be created: go.mod must not carry local replaces of other modules (see go_replaces.go)
 	if !skipTag {
 		if err := g.reconcileOwnReplaces(); err != nil {
+			return gitmod.PushResult{}, err
+		}
+	}
+
+	// 1.6 A version that this computer sends to the server itself is not published when the server cannot take it
+	if !skipTag && g.serverCheck != nil && !g.isCascadeDependent && !g.isChainDependency {
+		if err := g.serverCheck(g.rootDir); err != nil {
 			return gitmod.PushResult{}, err
 		}
 	}

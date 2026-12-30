@@ -14,6 +14,7 @@ import (
 	"webtyp.com/github"
 	"webtyp.com/goflare"
 	"webtyp.com/gorelease"
+	"webtyp.com/lang"
 	"webtyp.com/selfupdate"
 )
 
@@ -22,6 +23,10 @@ import (
 type ModeID string
 
 const (
+	// LocalNetwork: this computer builds and sends the version to the app's own server through the network both are in.
+	LocalNetwork ModeID = "local-network"
+	// Tailscale: the same, through Tailscale, from anywhere.
+	Tailscale ModeID = "tailscale"
 	// GitHubTailscale: GitHub Actions builds and signs; the order to install goes to the app's own server over Tailscale.
 	GitHubTailscale ModeID = "github-tailscale"
 	// GitHubCloudflare: GitHub Actions builds and publishes a Worker to Cloudflare.
@@ -38,22 +43,29 @@ const (
 var (
 	// ErrUnknownMode: EnvDeployMode names a mode that does not exist, or that this project cannot use.
 	ErrUnknownMode = errors.New("the deployment mode is not one this project can use")
-	// ErrNoMode: no mode has the Target and CI of config/deploy.go.
-	ErrNoMode = errors.New("no deployment mode has the Target and CI of config/deploy.go")
+	// ErrNoMode: no mode has the Target of config/deploy.go.
+	ErrNoMode = errors.New("no deployment mode has the Target of config/deploy.go")
 )
 
 // Mode is one entry of the closed list of modes. Its requirements are what Deployment.Check of its Target and CI ask.
 type Mode struct {
 	ID   ModeID
-	Name string // what a person reads, e.g. "GitHub + Tailscale"
+	Name lang.Text // what a person reads, e.g. "GitHub + Tailscale"
 
 	target deploy.TargetID
-	ci     deploy.CIID
+	ci     deploy.CIID // who builds: the mode decides it
+	// onLAN: the server is reached at selfupdate.EnvLANAddress, without Tailscale nor internet.
+	onLAN bool
 }
 
-// modes is the closed list, the fastest first: DetectMode takes the first one a project can use. A new mode is one more
-// entry here, never a branch in the others.
+// buildsHere reports whether this computer builds the version and sends it to the server.
+func (m Mode) buildsHere() bool { return m.ci == gorelease.ThisComputer }
+
+// modes is the closed list, the fastest first: DetectMode takes the first one that works here without asking a person
+// for anything. A new mode is one more entry here, never a branch in the others.
 var modes = []Mode{
+	{ID: LocalNetwork, Name: "Local network", target: selfupdate.Server, ci: gorelease.ThisComputer, onLAN: true},
+	{ID: Tailscale, Name: "Tailscale", target: selfupdate.Server, ci: gorelease.ThisComputer},
 	{ID: GitHubTailscale, Name: "GitHub + Tailscale", target: selfupdate.Server, ci: gorelease.Actions},
 	{ID: GitHubCloudflare, Name: "GitHub + Cloudflare", target: goflare.Worker, ci: github.Actions},
 }
@@ -79,12 +91,33 @@ func DetectMode(rootDir string) (ModeStatus, error) {
 	if !status.Automatic {
 		return status, nil
 	}
-	status.Mode = status.Available[0]
+	status.Mode = status.automatic(rootDir)
 	return status, writeMode(rootDir, status)
 }
 
+// automatic is the first mode that works as things are. One that builds here needs the server at hand and already
+// prepared for this computer: until a person prepares it, the versions keep coming from GitHub.
+func (s ModeStatus) automatic(rootDir string) Mode {
+	for _, m := range s.Available {
+		if !m.buildsHere() || (!m.onLAN || s.OnServerNetwork) && serverTakesFrom(rootDir, m) {
+			return m
+		}
+	}
+	return s.byDefault()
+}
+
+// byDefault is the mode of a project nobody looked at yet: the one that asks nothing of this computer.
+func (s ModeStatus) byDefault() Mode {
+	for _, m := range s.Available {
+		if !m.buildsHere() {
+			return m
+		}
+	}
+	return s.Available[0]
+}
+
 // ReadMode is the mode in use as the project's .env says, without changing it (gopush). Without one there, it is the
-// mode DetectMode would write.
+// GitHub one.
 // Example: status, err := deployment.ReadMode(".")
 func ReadMode(rootDir string) (ModeStatus, error) {
 	if _, err := os.Stat(filepath.Join(rootDir, deploy.DefaultFile)); err != nil {
@@ -99,16 +132,16 @@ func ReadMode(rootDir string) (ModeStatus, error) {
 	auto, _ := env.LookupAt(EnvDeployModeAuto, dotEnv)
 	status := ModeStatus{Automatic: auto != strconv.FormatBool(false), OnServerNetwork: onNetworkOf(lanAddress)}
 	for _, m := range modes {
-		if m.target == plan.Target && m.ci == plan.CI {
+		if m.target == plan.Target && (!m.onLAN || lanAddress != "") {
 			status.Available = append(status.Available, m)
 		}
 	}
 	if len(status.Available) == 0 {
-		return status, fmt.Errorf("%w: %s, %s", ErrNoMode, plan.Target, plan.CI)
+		return status, fmt.Errorf("%w: %s", ErrNoMode, plan.Target)
 	}
 	id, _ := env.LookupAt(EnvDeployMode, dotEnv)
 	if id == "" {
-		status.Mode = status.Available[0]
+		status.Mode = status.byDefault()
 		return status, nil
 	}
 	status.Mode, err = status.find(ModeID(id))
@@ -124,7 +157,7 @@ func ChooseMode(rootDir string, id ModeID) (ModeStatus, error) {
 	}
 	status.Automatic = id == ""
 	if status.Automatic {
-		status.Mode = status.Available[0]
+		status.Mode = status.automatic(rootDir)
 	} else if status.Mode, err = status.find(id); err != nil {
 		return status, err
 	}

@@ -78,6 +78,41 @@ func TestDeployMode_ChosenByHandStaysUntilAutomaticAgain(t *testing.T) {
 	}
 }
 
+// With the server's local address known, the modes that build here can be chosen; none is taken by itself before the
+// server is prepared for it, so publishing keeps working as before.
+func TestDeployMode_TheOnesThatBuildHereAreChosenByHandUntilTheServerIsReady(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+t.TempDir()+"/none") // no keyring: this computer has no key yet
+	dir := modeProject(t, selfupdate.Server, gorelease.Actions, "LAN_ADDRESS=203.0.113.9\n")
+	s, err := deployment.DetectMode(dir)
+	if err != nil || s.Mode.ID != deployment.GitHubTailscale {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	var ids []string
+	for _, m := range s.Available {
+		ids = append(ids, string(m.ID))
+	}
+	if got := strings.Join(ids, " "); got != "local-network tailscale github-tailscale" {
+		t.Fatalf("available: %s", got)
+	}
+	if s, err := deployment.ChooseMode(dir, deployment.LocalNetwork); err != nil || s.Mode.ID != deployment.LocalNetwork || s.Automatic {
+		t.Fatalf("got %+v, %v", s, err)
+	}
+	if _, err := deployment.ChooseMode(modeProject(t, selfupdate.Server, gorelease.Actions, ""), deployment.LocalNetwork); !errors.Is(err, deployment.ErrUnknownMode) {
+		t.Fatalf("without the server's local address there is no local network mode: %v", err)
+	}
+}
+
+// Only a version that this computer has to send waits for the server; what GitHub builds is published as always.
+func TestDeployMode_GopushAsksTheServerOnlyWhenItSendsTheVersion(t *testing.T) {
+	check := deployment.CheckServer(func(...any) {})
+	if err := check(t.TempDir()); err != nil {
+		t.Fatalf("a library: %v", err)
+	}
+	if err := check(modeProject(t, selfupdate.Server, gorelease.Actions, "")); err != nil {
+		t.Fatalf("GitHub builds: %v", err)
+	}
+}
+
 // A mode the project cannot use is never carried out nor replaced in silence when a person wrote it.
 func TestDeployMode_OneTheProjectCannotUse(t *testing.T) {
 	wrong := "DEPLOY_MODE=github-cloudflare\n"

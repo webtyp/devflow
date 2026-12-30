@@ -71,7 +71,9 @@ Flags:
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(opts.KeepReplaces)
 	goHandler.SetWorkspaceWave(opts.WorkspaceWave)
-	goHandler.SetServerRelease(deployment.ReleaseToServer(func(a ...any) { fmt.Println(a...) }))
+	say := func(a ...any) { fmt.Println(a...) }
+	goHandler.SetServerCheck(deployment.CheckServer(say))
+	goHandler.SetServerRelease(deployment.ReleaseToServer(say))
 
 	if opts.CascadeOnly {
 		summary, err := goHandler.CascadeHead("")
