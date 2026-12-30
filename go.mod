@@ -11,21 +11,21 @@ require (
 	webtyp.com/command v0.0.4
 	webtyp.com/context v0.0.25
 	webtyp.com/crypto v0.0.34
-	webtyp.com/deploy v0.3.1
+	webtyp.com/deploy v0.4.0
 	webtyp.com/device v0.1.7
 	webtyp.com/env v0.1.13
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.17
 	webtyp.com/github v0.0.12
 	webtyp.com/goflare v0.6.3
-	webtyp.com/gorelease v0.2.1
+	webtyp.com/gorelease v0.3.0
 	webtyp.com/keyring v0.2.18
 	webtyp.com/lang v0.1.30
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.62
 	webtyp.com/model v0.3.0
 	webtyp.com/modfind v0.0.12
-	webtyp.com/selfupdate v0.3.0
+	webtyp.com/selfupdate v0.4.0
 	webtyp.com/tailscale v0.0.2
 	webtyp.com/wizard v0.0.47
 )

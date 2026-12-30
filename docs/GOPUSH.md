@@ -8,6 +8,8 @@ Automated build and publish workflow. It automatically detects if the project is
 gopush 'commit message' [tag]
 ```
 
+`webtyp gopush 'commit message'` is the same command inside the `webtyp` program (`gopushcmd.Run`): its DEPLOY tab runs it when you say what you changed.
+
 ## Arguments
 
 - **commit message**: Required. The message for the git commit.
