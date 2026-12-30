@@ -31,6 +31,7 @@ const (
 	lineNotReleased  = "⚠️ not released to the server:"
 	lineNotInstalled = "⚠️ published but not installed on the server:"
 	lineHowToFix     = "open the DEPLOY tab of webtyp to finish it"
+	lineMode         = "deployment mode:"
 	lineWaiting      = "waiting for GitHub to build and sign"
 )
 
@@ -202,6 +203,13 @@ func ReleaseToServer(log func(...any)) func(rootDir string) (string, error) {
 		}
 		if err != nil {
 			return "", err
+		}
+		status, err := ReadMode(rootDir)
+		if err != nil {
+			return "", err
+		}
+		if log != nil {
+			log(lineMode, status.Mode.Name)
 		}
 		return ToServer(d, log)
 	}
