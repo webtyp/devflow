@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +225,47 @@ func TestPush_MissingSubmoduleTagOnTaggedHeadPublishesIt(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(console, "\n"), "v0.0.1") {
 		t.Errorf("expected submodule cascade to run for stories@v0.0.1, got console:\n%v", console)
+	}
+}
+
+// The cascade publishes a nested module from its own folder: Go finds it only under stories/<version>.
+func TestPush_FromANestedModuleTagsItWithItsPath(t *testing.T) {
+	t.Setenv("GOPROXY", "off")
+	ws, repoDir, bareDir := setupSubmoduleRepo(t)
+	nested := func(name string) string { return filepath.Join(repoDir, name) }
+	for _, name := range []string{"stories", "tests"} {
+		os.WriteFile(filepath.Join(nested(name), "go.mod"), []byte("module github.com/test/mod/"+name+"\n\ngo 1.24\n"), 0o644)
+	}
+	runGitIn(t, repoDir, "add", ".")
+	runGitIn(t, repoDir, "commit", "-m", "init")
+	runGitIn(t, repoDir, "tag", "v0.0.1")
+	runGitIn(t, repoDir, "tag", "stories/v0.0.1")
+	runGitIn(t, repoDir, "push", "-u", "origin", "main", "v0.0.1", "stories/v0.0.1")
+
+	for _, name := range []string{"stories", "tests"} {
+		os.WriteFile(filepath.Join(nested(name), "changed.go"), []byte("package "+name+"\n"), 0o644)
+		restore := testChdir(t, nested(name))
+		git, err := gitmod.NewGit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		git.SetRootDir(nested(name))
+		gh, err := devflow.NewGo(git)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gh.SetRootDir(nested(name))
+		gh.SetRetryConfig(time.Millisecond, 1)
+		gh.SetConsoleOutput(func(string) {})
+		res, err := gh.Push("deps: update "+name, "", true, true, true, true, false, true, ws)
+		restore()
+		if err != nil {
+			t.Fatalf("Push from %s: %v", name, err)
+		}
+		tags := strings.Fields(runGitIn(t, bareDir, "tag", "-l"))
+		if got := slices.Contains(tags, name+"/"+res.Tag); got != (name == "stories") {
+			t.Errorf("%s/%s on the remote = %v; tags: %v", name, res.Tag, got, tags)
+		}
 	}
 }
 

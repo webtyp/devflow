@@ -13,6 +13,7 @@ import (
 )
 
 func TestAsyncUpdateFlow(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir()) // its failed cascades must not reach the developer's own ledger
 	// Setup a complex directory structure:
 	// /tmp/test-async/
 	// ├── main/  (upstream module)

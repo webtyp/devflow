@@ -63,7 +63,8 @@ gopush 'commit message' [tag]
    Behind after failed cascades:
      <module> needs <dependency>@<version>
    ```
-   An entry is automatically cleared when the module later updates and publishes, or reaches `>= Version`.
+   An entry is automatically cleared when the module later updates and publishes, or reaches `>= Version`. An entry whose folder no longer has a `go.mod` (the repo was moved or deleted) leaves the ledger too.
+   A nested module the cascade publishes from its own folder (`auth/stories`) gets `<folder>/<version>` besides the plain tag: Go finds a nested module only under that name. Private folders (`tests/`) are not tagged.
    - If no other replaces exist: auto-publish dependent.
    - Dependent results print in real-time to the console.
 9. Executes backup (asynchronous)

@@ -249,6 +249,7 @@ func TestCascadeFailures_GopushShowsBehind(t *testing.T) {
 			Reason:     "broken null contract",
 			Date:       "2026-10-12",
 		},
+		{Dir: filepath.Join(tmp, "moved"), Module: "github.com/test/moved", Dependency: "webtyp.com/storage", Version: "v0.1.18", Reason: "failed", Date: "2026-10-12"},
 	}
 	data, _ := json.MarshalIndent(initialEntries, "", "  ")
 	_ = os.WriteFile(ledgerFile, data, 0644)
@@ -266,6 +267,10 @@ func TestCascadeFailures_GopushShowsBehind(t *testing.T) {
 	fullOutput := strings.Join(lines, "\n")
 	if !strings.Contains(fullOutput, "Behind after failed cascades:") {
 		t.Errorf("expected 'Behind after failed cascades:' in output, got:\n%s", fullOutput)
+	}
+	kept, _ := os.ReadFile(ledgerFile)
+	if strings.Contains(fullOutput, "github.com/test/moved") || strings.Contains(string(kept), "github.com/test/moved") {
+		t.Errorf("a module whose folder is gone must leave the ledger, got:\n%s\n%s", fullOutput, kept)
 	}
 	if !strings.Contains(fullOutput, "github.com/test/b needs webtyp.com/storage@v0.1.18") {
 		t.Errorf("expected 'github.com/test/b needs webtyp.com/storage@v0.1.18' in output, got:\n%s", fullOutput)

@@ -679,11 +679,11 @@ func (g *Go) WaitForVersionAvailable(modulePath, version string) error {
 			return nil
 		}
 		if i < maxRetries-1 {
-			fmt.Printf("⏳ Waiting for %s (attempt %d/%d)...\n", version, i+1, maxRetries)
+			fmt.Printf("⏳ Waiting for %s (attempt %d/%d)...\n", target, i+1, maxRetries)
 			time.Sleep(delay)
 		}
 	}
-	return fmt.Errorf("version %s not available after %d attempts", version, maxRetries)
+	return fmt.Errorf("version %s not available after %d attempts", target, maxRetries)
 }
 
 // HasDependency checks if a go.mod contains a specific dependency

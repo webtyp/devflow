@@ -328,7 +328,10 @@ func (g *Go) printAllBehindCascadeFailures() {
 
 	for _, e := range entries {
 		goModPath := filepath.Join(e.Dir, "go.mod")
-		if _, err := os.Stat(goModPath); err == nil {
+		if _, err := os.Stat(goModPath); os.IsNotExist(err) {
+			modified = true // the module was moved or deleted: nobody can bring it up to date
+			continue
+		} else if err == nil {
 			currentVer := getRequiredVersionFromGoMod(goModPath, e.Dependency)
 			if currentVer != "" && gitmod.CompareVersions(currentVer, e.Version) >= 0 {
 				modified = true

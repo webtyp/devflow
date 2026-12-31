@@ -125,12 +125,31 @@ func (g *Go) missingSubmoduleTags(parentModulePath, version string) []publishedS
 		return nil
 	}
 	var missing []publishedSubmodule
-	for _, sub := range g.publishableSubmodules(parentModulePath) {
+	for _, sub := range append(g.asNestedModule(parentModulePath), g.publishableSubmodules(parentModulePath)...) {
 		if !g.hasHeadTag(sub.rel + "/" + version) {
 			missing = append(missing, sub)
 		}
 	}
 	return missing
+}
+
+// asNestedModule returns g.rootDir itself, with its path from the repository root, when it is a publishable module
+// nested in a larger repository; nothing when it is the repository root. The cascade publishes such a module from its
+// own folder, and Go only finds it under <rel>/<version>: with the plain tag alone, auth/stories v0.0.258 to v0.0.260
+// did not exist for the modules that needed them (2026-12-31).
+func (g *Go) asNestedModule(modulePath string) []publishedSubmodule {
+	if g.rootDir == "" || modulePath == "" {
+		return nil
+	}
+	out, err := command.Exec("git", "-C", g.rootDir, "rev-parse", "--show-prefix").Output()
+	if err != nil {
+		return nil
+	}
+	rel := strings.Trim(strings.TrimSpace(string(out)), "/")
+	if rel == "" || isPrivateSubmoduleDir(rel) || !strings.HasSuffix(modulePath, "/"+rel) {
+		return nil
+	}
+	return []publishedSubmodule{{rel: rel, modulePath: modulePath}}
 }
 
 // publishSubmoduleTags creates and pushes <rel>/<version> tags for every publishable submodule

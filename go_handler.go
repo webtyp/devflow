@@ -1020,9 +1020,29 @@ func extractFirstFailure(output string) string {
 	}
 
 	if len(kept) == 0 {
-		return "failed"
+		return lastErrorLine(output)
 	}
 	return strings.Join(kept, ", ")
+}
+
+// maxErrorLine keeps a reason readable in one line of the cascade report.
+const maxErrorLine = 200
+
+// lastErrorLine is the last line the go command wrote that is not download progress: its reason. "failed" when it
+// wrote nothing.
+func lastErrorLine(output string) string {
+	lines := strings.Split(output, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.HasPrefix(line, "go: downloading ") || strings.HasPrefix(line, "go: finding ") || strings.HasPrefix(line, "go: found ") {
+			continue
+		}
+		if r := []rune(line); len(r) > maxErrorLine {
+			return string(r[:maxErrorLine]) + "…"
+		}
+		return line
+	}
+	return CascadeStatusFailed
 }
 
 // listCmdDirs returns the names of the subdirectories in cmd/.

@@ -35,8 +35,13 @@ func TestExtractFirstFailureNamesEveryFailingStage(t *testing.T) {
 			want:   "timeout: TestX (exceeded 60s)",
 		},
 		{
-			name:   "go mod tidy failure fallback",
-			output: "go: updates to go.mod needed",
+			name:   "go mod tidy says its reason, not its downloads",
+			output: "go: finding module for package a\ngo: example.com/a@v1.0.0: unknown revision v1.0.0\ngo: downloading example.com/b v1.0.0\n",
+			want:   "go: example.com/a@v1.0.0: unknown revision v1.0.0",
+		},
+		{
+			name:   "no output",
+			output: "",
 			want:   "failed",
 		},
 	}
