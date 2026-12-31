@@ -196,3 +196,15 @@ func TestSides_UntaggedTestUsingTheJSBridgeNeedsAPage(t *testing.T) {
 		t.Fatalf("err %v, problems %q; want only lib_test.go", err, report.Problems)
 	}
 }
+
+// A file chosen by byte order lists wasm among other processors: that is not a browser side.
+func TestSides_ProcessorListNamingWasmIsNotASide(t *testing.T) {
+	dir := writeModule(t, map[string]string{
+		"codec_le.go": "//go:build 386 || amd64 || arm64 || wasm\n\npackage lib\n",
+		"codec_be.go": "//go:build !(386 || amd64 || arm64 || wasm)\n\npackage lib\n",
+	})
+	report, err := devflow.CheckSides(dir)
+	if err != nil || len(report.Problems) != 0 {
+		t.Fatalf("err %v, problems %q", err, report.Problems)
+	}
+}

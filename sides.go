@@ -107,7 +107,7 @@ func CheckSides(rootDir string) (SidesReport, error) {
 		if buildConstraint(f.Comments, f.Package) == "" && !browserBase && !isWorkerMain(rel) && (strings.HasSuffix(rel, "_wasm.go") || strings.HasSuffix(rel, "_js.go")) {
 			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmSuffix, rel))
 		}
-		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !isWorkerMain(rel) && !browserBase {
+		if c := buildConstraint(f.Comments, f.Package); c != "" && namesWasm(c) && !namesProcessor(c) && !isWorkerMain(rel) && !browserBase {
 			report.Problems = append(report.Problems, fmt.Sprintf(sideWasmTag, rel, c))
 		}
 		buildAssetsCode := hasElement(filepath.ToSlash(filepath.Dir(rel)), buildAssetsFolder) || buildAssetsLibs[filepath.Dir(path)]
@@ -323,6 +323,17 @@ func isBrowserBaseModule(mod string) bool {
 }
 
 func namesWasm(expr string) bool { return namesTag(expr, "wasm") }
+
+// namesProcessor: the build expression lists real CPUs too, so wasm is there as one more processor (byte order,
+// word size) and not as the browser side of the program.
+func namesProcessor(expr string) bool {
+	for _, arch := range []string{"386", "amd64", "arm", "arm64", "riscv64", "loong64"} {
+		if namesTag(expr, arch) {
+			return true
+		}
+	}
+	return false
+}
 
 // namesTag: the build expression mentions tag, negated or not.
 func namesTag(expr, tag string) bool {
