@@ -50,7 +50,7 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	howett.net/plist v1.0.0 // indirect
 	webtyp.com/appkitc v0.0.194 // indirect
-	webtyp.com/artifacts v0.1.26 // indirect
+	webtyp.com/artifacts v0.1.27 // indirect
 	webtyp.com/await v0.1.5 // indirect
 	webtyp.com/backoff v0.2.7 // indirect
 	webtyp.com/base64 v0.0.7 // indirect
@@ -75,21 +75,21 @@ require (
 	webtyp.com/gobuild v0.0.29 // indirect
 	webtyp.com/goesm v0.1.3 // indirect
 	webtyp.com/gorun v0.0.29 // indirect
-	webtyp.com/html v0.0.44 // indirect
-	webtyp.com/image v0.1.42 // indirect
+	webtyp.com/html v0.0.45 // indirect
+	webtyp.com/image v0.1.43 // indirect
 	webtyp.com/input v0.2.26 // indirect
 	webtyp.com/js v0.1.15 // indirect
 	webtyp.com/json v0.5.40 // indirect
 	webtyp.com/minify/v2 v2.25.1 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
-	webtyp.com/pwa v0.3.3 // indirect
-	webtyp.com/router v0.5.32 // indirect
-	webtyp.com/securityevent v0.0.16 // indirect
+	webtyp.com/pwa v0.3.4 // indirect
+	webtyp.com/router v0.5.33 // indirect
+	webtyp.com/securityevent v0.0.17 // indirect
 	webtyp.com/server v0.2.184 // indirect
-	webtyp.com/sitec v0.2.174 // indirect
+	webtyp.com/sitec v0.2.176 // indirect
 	webtyp.com/storage v0.3.0 // indirect
-	webtyp.com/svg v0.3.56 // indirect
-	webtyp.com/time v0.7.0 // indirect
+	webtyp.com/svg v0.3.57 // indirect
+	webtyp.com/time v0.7.1 // indirect
 	webtyp.com/tinygo v1.0.2 // indirect
 	webtyp.com/unixid v0.3.9 // indirect
 	webtyp.com/update v0.0.22 // indirect
