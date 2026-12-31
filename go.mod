@@ -17,15 +17,15 @@ require (
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.17
 	webtyp.com/github v0.0.12
-	webtyp.com/goflare v0.6.5
-	webtyp.com/gorelease v0.3.2
+	webtyp.com/goflare v0.6.6
+	webtyp.com/gorelease v0.3.3
 	webtyp.com/keyring v0.2.19
 	webtyp.com/lang v0.1.30
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.62
 	webtyp.com/model v0.3.0
 	webtyp.com/modfind v0.0.12
-	webtyp.com/selfupdate v0.4.0
+	webtyp.com/selfupdate v0.4.1
 	webtyp.com/tailscale v0.0.2
 	webtyp.com/wizard v0.0.47
 )
@@ -92,6 +92,6 @@ require (
 	webtyp.com/time v0.6.10 // indirect
 	webtyp.com/tinygo v1.0.2 // indirect
 	webtyp.com/unixid v0.3.9 // indirect
-	webtyp.com/update v0.0.20 // indirect
+	webtyp.com/update v0.0.21 // indirect
 	webtyp.com/widget v0.6.61 // indirect
 )
