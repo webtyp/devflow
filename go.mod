@@ -13,13 +13,13 @@ require (
 	webtyp.com/crypto v0.0.34
 	webtyp.com/deploy v0.4.1
 	webtyp.com/device v0.1.9
-	webtyp.com/env v0.1.15
+	webtyp.com/env v0.1.16
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.17
 	webtyp.com/github v0.0.13
 	webtyp.com/goflare v0.6.6
 	webtyp.com/gorelease v0.3.4
-	webtyp.com/keyring v0.2.20
+	webtyp.com/keyring v0.2.21
 	webtyp.com/lang v0.1.31
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.64
@@ -49,7 +49,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	howett.net/plist v1.0.0 // indirect
-	webtyp.com/appkitc v0.0.199 // indirect
+	webtyp.com/appkitc v0.0.200 // indirect
 	webtyp.com/artifacts v0.1.29 // indirect
 	webtyp.com/await v0.1.5 // indirect
 	webtyp.com/backoff v0.2.9 // indirect
@@ -85,8 +85,8 @@ require (
 	webtyp.com/pwa v0.3.6 // indirect
 	webtyp.com/router v0.5.34 // indirect
 	webtyp.com/securityevent v0.0.18 // indirect
-	webtyp.com/server v0.2.187 // indirect
-	webtyp.com/sitec v0.2.179 // indirect
+	webtyp.com/server v0.2.188 // indirect
+	webtyp.com/sitec v0.2.180 // indirect
 	webtyp.com/storage v0.3.1 // indirect
 	webtyp.com/svg v0.3.59 // indirect
 	webtyp.com/time v0.7.2 // indirect
