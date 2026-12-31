@@ -36,6 +36,8 @@ Flags:
     --no-cascade      Publish this module (and its replace chain) only; skip dependent cascade
     --cascade-only    Publish nothing; update dependents to the version already tagged at HEAD
                       (recovers a cascade that did not run). No message needed.
+    --catch-up        Move every clean module of the workspace to the latest version of everything it
+                      requires, each one tested and published once, in dependency order. No message.
     --keep-replaces   Skip auto-publishing unpublished local replaces and tag with them in place
 
 `)
@@ -47,7 +49,7 @@ Flags:
 		return 2
 	}
 	// Message is mandatory to publish, unless in an active codejob session
-	if opts.IsHelp || (!opts.CascadeOnly && opts.Message == "" && !devflow.IsEnvironmentValid(".env")) {
+	if opts.IsHelp || (!opts.CascadeOnly && !opts.CatchUp && opts.Message == "" && !devflow.IsEnvironmentValid(".env")) {
 		usage()
 		return 0
 	}
@@ -78,6 +80,14 @@ Flags:
 	say := func(a ...any) { fmt.Println(a...) }
 	goHandler.SetServerCheck(deployment.CheckServer(say))
 	goHandler.SetServerRelease(deployment.ReleaseToServer(say))
+
+	if opts.CatchUp {
+		if err := goHandler.CatchUp(""); err != nil {
+			fmt.Println("Catch-up failed:", err)
+			return 1
+		}
+		return 0
+	}
 
 	if opts.CascadeOnly {
 		summary, err := goHandler.CascadeHead("")

@@ -40,6 +40,7 @@ type GoPushOptions struct {
 	KeepReplaces  bool
 	CascadeOnly   bool
 	WorkspaceWave bool
+	CatchUp       bool
 }
 
 // ParseGoPushArgs parses `gopush 'message' [tag] [flags]`; flags may go anywhere.
@@ -59,6 +60,8 @@ func ParseGoPushArgs(args []string) (GoPushOptions, error) {
 			opts.KeepReplaces = true
 		case arg == "--cascade-only":
 			opts.CascadeOnly = true
+		case arg == "--catch-up":
+			opts.CatchUp = true
 		case arg == "--workspace":
 			opts.WorkspaceWave = true
 		case strings.HasPrefix(arg, "-"):
@@ -66,6 +69,9 @@ func ParseGoPushArgs(args []string) (GoPushOptions, error) {
 		default:
 			positional = append(positional, arg)
 		}
+	}
+	if opts.CatchUp && len(positional) > 0 {
+		return GoPushOptions{}, fmt.Errorf("%w: --catch-up publishes dependencies only and takes no message, got %q", ErrGoPushArgs, positional[0])
 	}
 	if len(positional) > 0 {
 		opts.Message = positional[0]

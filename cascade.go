@@ -32,6 +32,8 @@ func cascadeNetworkWorkers() int {
 	return n
 }
 
+const detailNoBumps = "no upstream bumps"
+
 // CascadeNode represents a module in the dependency graph
 type CascadeNode struct {
 	Dir        string
@@ -290,13 +292,35 @@ func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool
 		return CascadeReport{}
 	}
 
+	report := g.walkDependencyOrder("Cascade", nodes, roots, rootCause, waveBumps, g.defaultCascadeProcessor)
+	g.printCascadeReport(report)
+	return report
+}
+
+// bumpsFunc says which dependencies a node moves to, given the versions known when its turn comes.
+type bumpsFunc func(node CascadeNode, versions map[string]string) ([]gitmod.DepBump, error)
+
+// waveBumps moves a node to what this wave has published of its dependencies.
+func waveBumps(node CascadeNode, versions map[string]string) ([]gitmod.DepBump, error) {
+	var bumps []gitmod.DepBump
+	for _, dep := range node.DependsOn {
+		if ver := versions[dep]; ver != "" {
+			bumps = append(bumps, gitmod.DepBump{ModulePath: dep, NewVersion: ver})
+		}
+	}
+	return bumps, nil
+}
+
+// walkDependencyOrder processes each node once, after every node it depends on, as many at a time as the machine
+// allows. A node that publishes adds its new version to what the nodes after it receive.
+func (g *Go) walkDependencyOrder(title string, nodes []CascadeNode, roots map[string]string, rootCause string, bumpsFor bumpsFunc, process CascadeProcessFn) CascadeReport {
 	workers := min(len(nodes), cascadeNetworkWorkers())
-	g.consoleOutput(fmt.Sprintf("🚀 Cascade: %d modules in dependency order (workers: %d)", len(nodes), workers))
+	g.consoleOutput(fmt.Sprintf("🚀 %s: %d modules in dependency order (workers: %d)", title, len(nodes), workers))
 
 	// Use default processor if none set
 	processor := cascadeProcessFn
 	if processor == nil {
-		processor = g.defaultCascadeProcessor
+		processor = process
 	}
 
 	// Build DAG ready-queue structures preserving deterministic topological order in report.Entries.
@@ -351,18 +375,20 @@ func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool
 				node := ready[0]
 				ready = ready[1:]
 
-				var bumps []gitmod.DepBump
-				for _, dep := range node.DependsOn {
-					if ver, ok := publishedVersions[dep]; ok && ver != "" {
-						bumps = append(bumps, gitmod.DepBump{ModulePath: dep, NewVersion: ver})
-					}
+				versions := make(map[string]string, len(node.DependsOn))
+				for m, v := range publishedVersions {
+					versions[m] = v
 				}
 				mu.Unlock()
 
+				bumps, bumpsErr := bumpsFor(node, versions)
+
 				var entry CascadeEntry
 				var pubVer string
-				if len(bumps) == 0 {
-					entry = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusSkipped, Detail: "no upstream bumps"}
+				if bumpsErr != nil {
+					entry = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusFailed, Detail: bumpsErr.Error()}
+				} else if len(bumps) == 0 {
+					entry = CascadeEntry{ModulePath: node.ModulePath, Status: CascadeStatusSkipped, Detail: detailNoBumps}
 				} else {
 					outcome, procErr := processor(node, bumps, rootCause)
 					if procErr != nil {
@@ -408,9 +434,7 @@ func (g *Go) runCascadeWave(roots map[string]string, excludeDirs map[string]bool
 	}
 
 	wg.Wait()
-	report := CascadeReport{Entries: entries}
-	g.printCascadeReport(report)
-	return report
+	return CascadeReport{Entries: entries}
 }
 
 func (g *Go) defaultCascadeProcessor(node CascadeNode, bumps []gitmod.DepBump, rootCause string) (CascadeOutcome, error) {

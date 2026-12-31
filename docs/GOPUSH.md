@@ -119,3 +119,16 @@ gopush 'feat: Add `afterLine` parameter'
 # ✅ Or escape backticks
 gopush "feat: Add \`afterLine\` parameter"
 ```
+
+## Catch-up (`gopush --catch-up`)
+
+Moves the whole workspace up to date in one pass, without publishing anything of your own. Use it when
+modules were left behind, instead of running `gopush` repo by repo.
+
+- Every module is visited **once**, after the modules it depends on, and receives the latest tag of
+  **everything** it requires in the same step — not only what was just published.
+- Each one passes the same gate as a cascade and, when green, is published; the modules after it receive
+  that new version.
+- A module with uncommitted work is not touched, and a local `replace` is never dropped. Both are listed,
+  and the command exits with an error that says how many stayed behind.
+- It takes no commit message.
