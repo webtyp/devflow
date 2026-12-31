@@ -44,6 +44,8 @@ replace (
 	webtyp.com/update => %s
 )
 `, deployDir, selfupdateDir, goreleaseDir, keyringDir, gitDir, appkitcDir, updateDir)
+	// The copies on disk build with their own local replaces: a wave half published in one of them needs them here too.
+	goMod += localReplaces(t, goMod, deployDir, selfupdateDir, goreleaseDir, keyringDir, gitDir, appkitcDir, updateDir)
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -131,4 +133,33 @@ func TestDeployment_NoConfigFolderMeansNothingDeclared(t *testing.T) {
 	if _, err := deployment.Open(t.TempDir(), func(...any) {}); !errors.Is(err, deploy.ErrNoPlan) {
 		t.Fatalf("Open without config/ = %v, want deploy.ErrNoPlan", err)
 	}
+}
+
+// localReplaces repeats, for a go.mod that replaces dirs, the "=> ../sibling" lines their own go.mod declares.
+func localReplaces(t *testing.T, goMod string, dirs ...string) string {
+	t.Helper()
+	var out strings.Builder
+	for i := 0; i < len(dirs); i++ {
+		data, err := os.ReadFile(filepath.Join(dirs[i], "go.mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(strings.TrimPrefix(line, "replace "))
+			if len(fields) != 3 || fields[1] != "=>" || !strings.HasPrefix(fields[2], "../") {
+				continue
+			}
+			if strings.Contains(goMod+out.String(), fields[0]+" => ") {
+				continue
+			}
+			target := filepath.Join(dirs[i], fields[2])
+			out.WriteString("replace ")
+			out.WriteString(fields[0])
+			out.WriteString(" => ")
+			out.WriteString(target)
+			out.WriteString("\n")
+			dirs = append(dirs, target)
+		}
+	}
+	return out.String()
 }

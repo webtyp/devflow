@@ -64,6 +64,7 @@ Flags:
 		return 1
 	}
 	defer release()
+	devflow.RestoreOnInterrupt(say)
 
 	git, err := gitmod.NewGit()
 	if err != nil {

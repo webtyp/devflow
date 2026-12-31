@@ -135,6 +135,12 @@ There is no daemon: each waiting process keeps a locked file in the user cache d
 (`devflow/publish_queue`), so one that is killed leaves the queue by itself. `Ctrl-C` leaves it too. On
 Windows there is no queue.
 
+## Interrupting a cascade
+
+`Ctrl-C`, `SIGTERM` or a closed terminal put back the `go.mod`/`go.sum` of the dependents being updated at
+that moment. What was already published stays published; `gopush --cascade-only` or `--catch-up` finishes the
+rest. A `kill -9` cannot be caught and leaves them as they were being written.
+
 ## Catch-up (`gopush --catch-up`)
 
 Moves the whole workspace up to date in one pass, without publishing anything of your own. Use it when

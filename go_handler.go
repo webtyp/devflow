@@ -799,7 +799,9 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	if err != nil {
 		return g.reportFail(depName, fmt.Errorf("snapshot of %s failed: %w", strings.Join(modFiles, ", "), err))
 	}
+	release := holdSnapshot(snapshot)
 	defer func() {
+		defer release()
 		if !success {
 			for _, f := range snapshot {
 				if err := f.restore(); err != nil {
@@ -917,6 +919,8 @@ func (g *Go) UpdateDependentModule(depDir string, bumps []gitmod.DepBump, rootCa
 	}
 
 	// 7. Push using pre-resolved action
+	// The bump passed its gate and is about to be committed: putting the old files back would undo a commit.
+	release()
 	depHandler, err := NewGo(git)
 	if err != nil {
 		return g.reportFail(depName, fmt.Errorf("go handler init failed: %w", err))
