@@ -120,6 +120,21 @@ gopush 'feat: Add `afterLine` parameter'
 gopush "feat: Add \`afterLine\` parameter"
 ```
 
+## One publication at a time
+
+Two publications at once write the same `go.mod` files and test half-written versions, so they queue. A
+`gopush` (any mode) or a publication made by `codejob` that arrives while another runs waits for its turn,
+in order of arrival, and says who is ahead:
+
+```
+⏳ another publication is running: /home/me/time: gopush fix: x (PID 4242, since 10:31) — 1 ahead of you, waiting for your turn
+▶ your turn
+```
+
+There is no daemon: each waiting process keeps a locked file in the user cache directory
+(`devflow/publish_queue`), so one that is killed leaves the queue by itself. `Ctrl-C` leaves it too. On
+Windows there is no queue.
+
 ## Catch-up (`gopush --catch-up`)
 
 Moves the whole workspace up to date in one pass, without publishing anything of your own. Use it when

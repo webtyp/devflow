@@ -104,7 +104,7 @@ func main() {
 
 	job := devflow.NewCodeJob(devflow.NewJulesDriver(devflow.JulesConfig{}))
 	job.SetLog(log)
-	job.SetPublisher(goHandler)
+	job.SetPublisher(devflow.QueuedPublisher{Publisher: goHandler, Say: func(a ...any) { fmt.Println(a...) }})
 
 	if opts.CIPhase != "" {
 		if err := job.RunCI(opts.CIPhase); err != nil {

@@ -2,8 +2,10 @@
 package gopushcmd
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"webtyp.com/devflow"
 	"webtyp.com/devflow/deployment"
@@ -54,6 +56,15 @@ Flags:
 		return 0
 	}
 
+	say := func(a ...any) { fmt.Println(a...) }
+	dir, _ := os.Getwd()
+	release, err := devflow.WaitForPublishTurn(context.Background(), dir+": gopush "+strings.Join(args, " "), say)
+	if err != nil {
+		fmt.Println("Push failed:", err)
+		return 1
+	}
+	defer release()
+
 	git, err := gitmod.NewGit()
 	if err != nil {
 		fmt.Println("Error:", err)
@@ -77,7 +88,6 @@ Flags:
 	goHandler.SetSumDBClient(&gitmod.HTTPSumDB{})
 	goHandler.SetKeepReplaces(opts.KeepReplaces)
 	goHandler.SetWorkspaceWave(opts.WorkspaceWave)
-	say := func(a ...any) { fmt.Println(a...) }
 	goHandler.SetServerCheck(deployment.CheckServer(say))
 	goHandler.SetServerRelease(deployment.ReleaseToServer(say))
 
