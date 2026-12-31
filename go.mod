@@ -49,7 +49,7 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	howett.net/plist v1.0.0 // indirect
-	webtyp.com/appkitc v0.0.202 // indirect
+	webtyp.com/appkitc v0.0.203 // indirect
 	webtyp.com/artifacts v0.1.29 // indirect
 	webtyp.com/await v0.1.5 // indirect
 	webtyp.com/backoff v0.2.9 // indirect
