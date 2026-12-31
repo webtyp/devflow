@@ -12,14 +12,14 @@ require (
 	webtyp.com/context v0.0.25
 	webtyp.com/crypto v0.0.34
 	webtyp.com/deploy v0.4.0
-	webtyp.com/device v0.1.8
-	webtyp.com/env v0.1.14
+	webtyp.com/device v0.1.9
+	webtyp.com/env v0.1.15
 	webtyp.com/filepath v0.1.3
 	webtyp.com/git v0.0.17
 	webtyp.com/github v0.0.12
 	webtyp.com/goflare v0.6.6
 	webtyp.com/gorelease v0.3.4
-	webtyp.com/keyring v0.2.19
+	webtyp.com/keyring v0.2.20
 	webtyp.com/lang v0.1.30
 	webtyp.com/markdown v0.0.3
 	webtyp.com/mcp v0.3.62
@@ -49,9 +49,9 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	howett.net/plist v1.0.0 // indirect
-	webtyp.com/appkitc v0.0.192 // indirect
-	webtyp.com/artifacts v0.1.25 // indirect
-	webtyp.com/await v0.1.4 // indirect
+	webtyp.com/appkitc v0.0.193 // indirect
+	webtyp.com/artifacts v0.1.26 // indirect
+	webtyp.com/await v0.1.5 // indirect
 	webtyp.com/backoff v0.2.7 // indirect
 	webtyp.com/base64 v0.0.7 // indirect
 	webtyp.com/buildassets v0.0.1 // indirect
@@ -76,22 +76,22 @@ require (
 	webtyp.com/goesm v0.1.3 // indirect
 	webtyp.com/gorun v0.0.29 // indirect
 	webtyp.com/html v0.0.44 // indirect
-	webtyp.com/image v0.1.41 // indirect
+	webtyp.com/image v0.1.42 // indirect
 	webtyp.com/input v0.2.26 // indirect
 	webtyp.com/js v0.1.15 // indirect
 	webtyp.com/json v0.5.40 // indirect
 	webtyp.com/minify/v2 v2.25.1 // indirect
 	webtyp.com/msgtype v0.1.2 // indirect
-	webtyp.com/pwa v0.3.2 // indirect
+	webtyp.com/pwa v0.3.3 // indirect
 	webtyp.com/router v0.5.32 // indirect
 	webtyp.com/securityevent v0.0.16 // indirect
-	webtyp.com/server v0.2.183 // indirect
-	webtyp.com/sitec v0.2.173 // indirect
+	webtyp.com/server v0.2.184 // indirect
+	webtyp.com/sitec v0.2.174 // indirect
 	webtyp.com/storage v0.3.0 // indirect
 	webtyp.com/svg v0.3.56 // indirect
 	webtyp.com/time v0.7.0 // indirect
 	webtyp.com/tinygo v1.0.2 // indirect
 	webtyp.com/unixid v0.3.9 // indirect
-	webtyp.com/update v0.0.21 // indirect
+	webtyp.com/update v0.0.22 // indirect
 	webtyp.com/widget v0.6.62 // indirect
 )
