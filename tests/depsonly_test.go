@@ -363,3 +363,46 @@ func TestDepsOnly_SubmoduleReplaceToRepoRootStillResolves(t *testing.T) {
 		t.Fatalf("submodule replace => ../ must resolve in the temporary tree: %v", err)
 	}
 }
+
+// The message must name the go.mod that is really uncommitted: "tests/go.mod" also ends in "/go.mod".
+func TestDepsOnly_NestedGoModIsNamedAsItself(t *testing.T) {
+	depDir := filepath.Join(t.TempDir(), "myapp")
+	os.MkdirAll(filepath.Join(depDir, "tests"), 0o755)
+	root := "module github.com/test/myapp\n\ngo 1.20\n\nrequire github.com/test/mylib v0.0.0\n"
+	nested := "module github.com/test/myapp/tests\n\ngo 1.20\n"
+	os.WriteFile(filepath.Join(depDir, "go.mod"), []byte(root), 0o644)
+	os.WriteFile(filepath.Join(depDir, "tests", "go.mod"), []byte(nested), 0o644)
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a"}} {
+		if out, err := exec.Command("git", append([]string{"-C", depDir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(depDir, "tests", "go.mod"), []byte(nested+"\n// developer edit\n"), 0o644)
+
+	orig := command.Exec
+	t.Cleanup(func() { command.Exec = orig })
+	command.Exec = func(name string, args ...string) *exec.Cmd {
+		switch name {
+		case "go":
+			if strings.Join(args, " ") == "version" {
+				return exec.Command("echo", "go version go1.20 linux/amd64")
+			}
+			return exec.Command("true")
+		case "gotest":
+			return exec.Command("echo", "tests ok")
+		}
+		return orig(name, args...) // real git
+	}
+
+	g := newGoHandlerWithMockBackup(t, &MockGitClient{})
+	g.SetConsoleOutput(func(string) {})
+	g.SetRetryConfig(time.Millisecond, 1)
+
+	outcome, err := g.UpdateDependentModule(depDir, []gitmod.DepBump{{ModulePath: "github.com/test/mylib", NewVersion: "v0.0.1"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(outcome.Reason, "tests/go.mod has uncommitted changes") {
+		t.Errorf("want the nested go.mod named alone, got %q", outcome.Reason)
+	}
+}

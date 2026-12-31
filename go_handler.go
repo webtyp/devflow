@@ -1210,12 +1210,17 @@ func uncommittedModFiles(dir string, files []string) ([]string, error) {
 			continue
 		}
 		path := strings.TrimSpace(fields[1])
+		// Paths are relative to the repository root, so dir may add a prefix. The longest file that
+		// matches is the one meant: "tests/go.mod" also ends in "/go.mod".
+		match := ""
 		for _, f := range files {
 			f = filepath.ToSlash(f)
-			if path == f || strings.HasSuffix(path, "/"+f) {
-				dirty = append(dirty, f)
-				break
+			if (path == f || strings.HasSuffix(path, "/"+f)) && len(f) > len(match) {
+				match = f
 			}
+		}
+		if match != "" {
+			dirty = append(dirty, match)
 		}
 	}
 	return dirty, nil
